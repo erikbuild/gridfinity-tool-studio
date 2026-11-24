@@ -52,6 +52,11 @@
           <span class="num" id="outlineDetailV">0.30 mm</span>
         </label>
         <span class="num outline-count" id="outlineCount"></span>
+        <span class="outline-zoom" role="group" aria-label="Zoom">
+          <button class="btn mini" id="outlineZoomOut" aria-label="Zoom out" disabled>−</button>
+          <button class="btn mini num" id="outlineZoomFit" title="Fit the outline to the pane" disabled>100%</button>
+          <button class="btn mini" id="outlineZoomIn" aria-label="Zoom in" disabled>+</button>
+        </span>
       </div>
       <p class="outline-keys" aria-hidden="true"><kbd>D</kbd> delete <kbd>A</kbd> add <kbd>C</kbd> corner/smooth <kbd>S</kbd> straighten <kbd>R</kbd> round <kbd>−</kbd><kbd>+</kbd> detail <kbd>Tab</kbd> next point <kbd>←↑↓→</kbd> nudge <kbd>⌘Z</kbd> undo</p>
       <p id="outlineDetailNote" hidden>How far the outline may stray from the trace. Larger means fewer points.</p>
@@ -63,9 +68,9 @@
           <span class="outline-round"><button class="btn" id="outlineRound" disabled>Round corner</button><input type="number" id="outlineRadius" min="0.5" max="20" step="0.5" value="2" aria-label="Corner radius in mm"><span>mm</span></span>
           <button class="btn" id="outlineReset" disabled>Reset to trace</button>
         </div>
-        <div class="layout-status" id="outlineStatus" role="status" aria-live="polite">Drag a point, a handle or the outline. Double-click to add a point or switch corner and smooth.</div>
+        <div class="layout-status" id="outlineStatus" role="status" aria-live="polite">Drag a point, a handle or the outline. Double-click to add a point or switch corner and smooth. Scroll to zoom.</div>
       </div>
-      <p id="outlineKeys" hidden>Tab steps through the points. Arrow keys move a point 0.1 mm, with Shift 1 mm. D or Delete removes it, A adds a point after it (or on the picked stretch of outline), C switches it between corner and smooth, S straightens the segment after it, R rounds a corner to the radius beside Round corner. Minus gives less detail (fewer points), plus more. Command or Control Z undoes. Hold Option or Alt while dragging to stop straight edges snapping level, or to break a smooth point's handles apart.</p>
+      <p id="outlineKeys" hidden>Tab steps through the points. Arrow keys move a point 0.1 mm, with Shift 1 mm. D or Delete removes it, A adds a point after it (or on the picked stretch of outline), C switches it between corner and smooth, S straightens the segment after it, R rounds a corner to the radius beside Round corner. Minus gives less detail (fewer points), plus more. Command or Control Z undoes. Hold Option or Alt while dragging to stop straight edges snapping level, or to break a smooth point's handles apart. The Zoom out and Zoom in buttons magnify the outline up to 800%, and the percentage between them fits it to the pane again.</p>
     </section>
     <section class="view trace" id="tracePane" role="tabpanel" aria-labelledby="tabTrace">
       <canvas id="flat"></canvas>

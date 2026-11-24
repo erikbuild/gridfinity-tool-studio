@@ -4,7 +4,8 @@
 // add a point. The traced outline stays drawn faintly and is what the Detail slider and deleting a point refit
 // to. An edit that would make the outline cross itself is drawn red and undone when let go. With Symmetric on,
 // the outline is a mirrored pair about the part's axis (path/mirror.ts): either side can be edited and the other
-// follows; the two points on the axis slide along it.
+// follows; the two points on the axis slide along it. The wheel zooms about the cursor and the zoom buttons zoom in
+// steps (zoom.ts); the percentage, or a double-click on an empty spot, fits the part to the pane again.
 import type { Ring, Vec2 } from './geometry/pocket';
 import type { Placement } from './kit';
 import { flatten, flattenCubic, insertAnchor, nearest, nearestOnCubic, segment, straightenSegment, type BezierPath } from './path/bezier';
@@ -15,11 +16,14 @@ import {
   mirrorRound, mirrorStraighten, mirrorToggle, type Axis,
 } from './path/mirror';
 import type { PartTrace } from './worker/protocol';
+import { clampZoom, MAX_ZOOM, steppedZoom, wheelFactor, zoomAbout, type Zoom } from './zoom';
 
 /** Pick distances on screen (css px). */
 const HIT_POINT = 9;
 const HIT_HANDLE = 8;
 const HIT_LINE = 7;
+/** The fitted view of whatever part is shown: drawing puts its middle on the part. */
+const FITTED: Zoom = { k: 1, centre: [0, 0] };
 
 export interface OutlineKit {
   /** The tool id; the fitted outline is made afresh when it or the part changes. */
@@ -63,6 +67,8 @@ export class OutlineView {
   private drag: Drag | null = null;
   private invalid = false;
   private xf: Xf = { s: 1, ox: 0, oy: 0, dpr: 1 };
+  /** How far the view is magnified past the fitted one, and the part point at the pane's middle. */
+  private zoom: Zoom = FITTED;
   private image = new Image();
   private imageUrl = '';
   /** Symmetric editing: the part's axis, the outline's half (this.path is it with its mirror) and the half's ring
@@ -77,6 +83,7 @@ export class OutlineView {
     detail: HTMLInputElement; detailValue: HTMLElement; count: HTMLElement; status: HTMLElement;
     kind: HTMLButtonElement; straighten: HTMLButtonElement; remove: HTMLButtonElement; reset: HTMLButtonElement;
     round: HTMLButtonElement; radius: HTMLInputElement;
+    zoomOut: HTMLButtonElement; zoomFit: HTMLButtonElement; zoomIn: HTMLButtonElement;
   }, private readonly hooks: OutlineHooks) {
     this.ctx = canvas.getContext('2d')!;
     canvas.addEventListener('pointerdown', (e) => this.down(e));
@@ -86,6 +93,10 @@ export class OutlineView {
     canvas.addEventListener('lostpointercapture', (e) => this.cancel(e));
     canvas.addEventListener('dblclick', (e) => this.double(e));
     canvas.addEventListener('keydown', (e) => this.key(e));
+    canvas.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+    ui.zoomOut.addEventListener('click', () => this.zoomTo(steppedZoom(this.zoom.k, -1)));
+    ui.zoomIn.addEventListener('click', () => this.zoomTo(steppedZoom(this.zoom.k, 1)));
+    ui.zoomFit.addEventListener('click', () => this.zoomTo(1));
     ui.detail.addEventListener('input', () => this.detail(false));
     ui.detail.addEventListener('change', () => this.detail(true));
     ui.kind.addEventListener('click', () => this.toggleSelected());
@@ -104,7 +115,10 @@ export class OutlineView {
   /** Show a part (null: none). An edit under way keeps its own path. */
   show(kit: OutlineKit | null): void {
     const key = kit ? `${kit.tool}/${kit.part.id}` : '';
-    if (key !== (this.kit ? `${this.kit.tool}/${this.kit.part.id}` : '')) this.selected = null;
+    if (key !== (this.kit ? `${this.kit.tool}/${this.kit.part.id}` : '')) {
+      this.selected = null;
+      this.zoom = FITTED;
+    }
     this.kit = kit;
     if (kit && kit.sheetImage !== this.imageUrl) {
       this.imageUrl = kit.sheetImage;
@@ -238,6 +252,35 @@ export class OutlineView {
     this.ui.reset.disabled = !this.kit?.placement.path;
     this.ui.round.disabled = point?.kind !== 'corner';
     this.ui.detail.disabled = !this.kit;
+  }
+
+  // ---- zoom
+  /** Magnify the view to `k`, keeping the part point `at` (default: the pane's middle) where it is. */
+  private zoomTo(k: number, at: Vec2 = this.zoom.centre): void {
+    this.zoom = zoomAbout(this.zoom, at, k);
+    this.draw();
+  }
+
+  private wheel(e: WheelEvent): void {
+    if (!this.path) return;
+    e.preventDefault();
+    if (this.drag) return;
+    this.zoomTo(this.zoom.k * wheelFactor(e.deltaY, e.deltaMode, e.ctrlKey), this.toPart(e));
+  }
+
+  /** The zoom buttons: the percentage, and which of them the magnification leaves in use. One that goes out of
+   * use while it has the focus hands the focus to the canvas. */
+  private syncZoom(): void {
+    const { zoomOut, zoomFit, zoomIn } = this.ui;
+    const on = !!this.kit && !!this.path;
+    const k = this.zoom.k;
+    const pct = `${Math.round(k * 100)}%`;
+    zoomFit.textContent = pct;
+    zoomFit.setAttribute('aria-label', `Zoom ${pct}. Fit to pane`);
+    const focused = [zoomOut, zoomFit, zoomIn].find((b) => b === document.activeElement);
+    zoomOut.disabled = zoomFit.disabled = !on || k <= 1;
+    zoomIn.disabled = !on || k >= MAX_ZOOM;
+    if (focused?.disabled) this.canvas.focus({ preventScroll: true });
   }
 
   // ---- edits on the selection (buttons and keys)
@@ -505,6 +548,9 @@ export class OutlineView {
     } else if (hit?.kind === 'line') {
       const c = segment(this.path, hit.i);
       this.insertAt(hit.i, nearestOnCubic(c, this.toPart(e)).t);
+    } else if (!hit) {
+      // an empty spot: back to the fitted view
+      this.zoomTo(1);
     }
   }
 
@@ -520,6 +566,7 @@ export class OutlineView {
     const kit = this.kit, path = this.path;
     if (!kit || !path) {
       canvas.dataset.points = '[]';
+      this.syncZoom();
       return;
     }
     // fit the trace and the pocket to the pane, leaving room for the bar
@@ -528,9 +575,13 @@ export class OutlineView {
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const pad = 36 * dpr, bottom = 112 * dpr, top = 96 * dpr;
     if (!this.drag) {
-      const s = Math.max(1e-6, Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - top - bottom) / (y1 - y0 || 1)));
-      this.xf = { s, ox: (W - (x1 - x0) * s) / 2 - x0 * s, oy: top + (H - top - bottom - (y1 - y0) * s) / 2 - y0 * s, dpr };
+      const fit = Math.max(1e-6, Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - top - bottom) / (y1 - y0 || 1)));
+      // magnified about the zoom's middle, which sits at the middle of that room; at 100% this is the fitted view
+      this.zoom = clampZoom(this.zoom, { xmin: x0, ymin: y0, xmax: x1, ymax: y1 });
+      const s = fit * this.zoom.k, [cx, cy] = this.zoom.centre;
+      this.xf = { s, ox: W / 2 - cx * s, oy: top + (H - top - bottom) / 2 - cy * s, dpr };
     }
+    this.syncZoom();
     const { s, ox, oy } = this.xf;
     const cs = getComputedStyle(document.documentElement);
     const cTool = cs.getPropertyValue('--trace-tool').trim() || '#0a84ff';
@@ -639,6 +690,7 @@ export class OutlineView {
     });
     canvas.parentElement!.classList.add('ready');
     canvas.dataset.scale = String(s / dpr);
+    canvas.dataset.zoom = String(+this.zoom.k.toFixed(3));
     // the points on screen (css px), for tests: written once the transform is known
     canvas.dataset.points = JSON.stringify(path.anchors.map((a) => this.toScreen(a.p).map((v) => +(v / dpr).toFixed(1))));
     canvas.dataset.origin = JSON.stringify([ox / dpr, oy / dpr]);

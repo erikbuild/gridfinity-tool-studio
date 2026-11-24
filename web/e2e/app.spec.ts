@@ -974,6 +974,87 @@ test('outline: undoing an added last point leaves the pane working', async ({ pa
   expect(errors).toEqual([]);
 });
 
+const zoomOf = async (page: Page) => Number(await page.locator('#outlineCanvas').getAttribute('data-zoom'));
+const scaleOf = async (page: Page) => Number(await page.locator('#outlineCanvas').getAttribute('data-scale'));
+/** A spot on the outline canvas more than 40 px from the outline and clear of the pane's bars. */
+const emptySpot = async (page: Page) => {
+  const box = (await page.locator('#outlineCanvas').boundingBox())!;
+  const pts = await outlinePoints(page);
+  const segDist = (x: number, y: number, a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+  };
+  let best = { x: 0, y: 0, d: -1 };
+  for (let x = box.x + 60; x < box.x + box.width - 60; x += 40) {
+    for (let y = box.y + 140; y < box.y + box.height - 160; y += 40) {
+      const d = Math.min(...pts.map((p, i) => segDist(x, y, p, pts[(i + 1) % pts.length]!)));
+      if (d > best.d) best = { x, y, d };
+    }
+  }
+  expect(best.d).toBeGreaterThan(40);
+  return best;
+};
+
+test('outline: zoom about the cursor, in steps, and back to fit', async ({ page }) => {
+  const errors = pageErrors(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  const s0 = await scaleOf(page);
+  expect(await zoomOf(page)).toBe(1);
+  await expect(page.locator('#outlineZoomFit')).toHaveText('100%');
+  await expect(page.locator('#outlineZoomFit')).toBeDisabled();
+  await expect(page.locator('#outlineZoomOut')).toBeDisabled();
+  await expect(page.locator('#outlineZoomIn')).toBeEnabled();
+
+  // the wheel zooms about the cursor: the point under it stays put, the others spread from it
+  const p0 = await outlinePoints(page);
+  await page.mouse.move(p0[4]!.x, p0[4]!.y);
+  await page.mouse.wheel(0, -300); // exp(300 * 0.002) = 1.822
+  await expect.poll(() => zoomOf(page)).toBeCloseTo(1.822, 2);
+  expect(await scaleOf(page)).toBeCloseTo(s0 * 1.822, 1);
+  const p1 = await outlinePoints(page);
+  expect(Math.abs(p1[4]!.x - p0[4]!.x)).toBeLessThan(1);
+  expect(Math.abs(p1[4]!.y - p0[4]!.y)).toBeLessThan(1);
+  expect(Math.abs((p1[0]!.x - p1[4]!.x) - (p0[0]!.x - p0[4]!.x) * 1.822)).toBeLessThan(1.5);
+  await expect(page.locator('#outlineZoomFit')).toHaveText('182%');
+
+  // a trackpad pinch arrives as a wheel event with Control held
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -20); // exp(20 * 0.01) = 1.2214
+  await page.keyboard.up('Control');
+  await expect.poll(() => zoomOf(page)).toBeCloseTo(2.226, 2);
+
+  // the percentage fits the outline again, and hands focus to the canvas as it disables itself
+  await page.locator('#outlineZoomFit').click();
+  expect(await zoomOf(page)).toBe(1);
+  expect(await scaleOf(page)).toBeCloseTo(s0, 3);
+  const p2 = await outlinePoints(page);
+  expect(Math.abs(p2[4]!.x - p0[4]!.x)).toBeLessThan(0.5);
+  await expect(page.locator('#outlineCanvas')).toBeFocused();
+
+  // the buttons step through the levels; a double-click on an empty spot fits
+  await page.locator('#outlineZoomIn').click();
+  await expect(page.locator('#outlineZoomFit')).toHaveText('150%');
+  await page.locator('#outlineZoomIn').click();
+  await expect(page.locator('#outlineZoomFit')).toHaveText('200%');
+  const spot = await emptySpot(page);
+  await page.mouse.dblclick(spot.x, spot.y);
+  await expect(page.locator('#outlineZoomFit')).toHaveText('100%');
+  for (let i = 0; i < 6; i++) await page.locator('#outlineZoomIn').click();
+  await expect(page.locator('#outlineZoomFit')).toHaveText('800%');
+  await expect(page.locator('#outlineZoomIn')).toBeDisabled();
+  await page.locator('#outlineZoomOut').click();
+  await expect(page.locator('#outlineZoomFit')).toHaveText('600%');
+
+  // another tool starts fitted
+  await page.locator('#tool').selectOption('studfinder');
+  await expect.poll(() => zoomOf(page)).toBe(1);
+  await expect(page.locator('#outlineZoomFit')).toHaveText('100%');
+  expect(errors).toEqual([]);
+});
+
 test('a kit\'s Mixed controls don\'t carry over to a tool without a layout of its own', async ({ page }) => {
   const errors = pageErrors(page);
   await openKit(page);
