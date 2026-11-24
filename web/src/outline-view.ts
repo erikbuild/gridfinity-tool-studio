@@ -5,7 +5,8 @@
 // to. An edit that would make the outline cross itself is drawn red and undone when let go. With Symmetric on,
 // the outline is a mirrored pair about the part's axis (path/mirror.ts): either side can be edited and the other
 // follows; the two points on the axis slide along it. The wheel zooms about the cursor and the zoom buttons zoom in
-// steps (zoom.ts); the percentage, or a double-click on an empty spot, fits the part to the pane again.
+// steps (zoom.ts); the percentage, or a double-click on an empty spot, fits the part to the pane again. A drag on an
+// empty spot pans a zoomed view, and a click there deselects.
 import type { Ring, Vec2 } from './geometry/pocket';
 import type { Placement } from './kit';
 import { flatten, flattenCubic, insertAnchor, nearest, nearestOnCubic, segment, straightenSegment, type BezierPath } from './path/bezier';
@@ -16,7 +17,7 @@ import {
   mirrorRound, mirrorStraighten, mirrorToggle, type Axis,
 } from './path/mirror';
 import type { PartTrace } from './worker/protocol';
-import { clampZoom, MAX_ZOOM, steppedZoom, wheelFactor, zoomAbout, type Zoom } from './zoom';
+import { clampZoom, MAX_ZOOM, panned, steppedZoom, wheelFactor, zoomAbout, type Zoom } from './zoom';
 
 /** Pick distances on screen (css px). */
 const HIT_POINT = 9;
@@ -53,6 +54,15 @@ interface Drag {
   moved: boolean;
 }
 
+/** A press on an empty spot: dragged, it pans a zoomed view; let go where it went down, it is a click. */
+interface Pan {
+  pointer: number;
+  /** Where the pointer went down (client px), and the view then. */
+  from: Vec2;
+  start: Zoom;
+  moved: boolean;
+}
+
 /** Screen = s * part + o (canvas px). */
 interface Xf { s: number; ox: number; oy: number; dpr: number }
 
@@ -69,6 +79,7 @@ export class OutlineView {
   private xf: Xf = { s: 1, ox: 0, oy: 0, dpr: 1 };
   /** How far the view is magnified past the fitted one, and the part point at the pane's middle. */
   private zoom: Zoom = FITTED;
+  private pan: Pan | null = null;
   private image = new Image();
   private imageUrl = '';
   /** Symmetric editing: the part's axis, the outline's half (this.path is it with its mirror) and the half's ring
@@ -264,7 +275,7 @@ export class OutlineView {
   private wheel(e: WheelEvent): void {
     if (!this.path) return;
     e.preventDefault();
-    if (this.drag) return;
+    if (this.drag || this.pan) return;
     this.zoomTo(this.zoom.k * wheelFactor(e.deltaY, e.deltaMode, e.ctrlKey), this.toPart(e));
   }
 
@@ -387,6 +398,8 @@ export class OutlineView {
       const j = i === null ? (e.shiftKey ? n - 1 : 0) : i + (e.shiftKey ? -1 : 1);
       if (j < 0 || j >= n) return;
       this.selected = { kind: 'point', i: j };
+      // a zoomed view follows the point, so it is never picked out of sight
+      if (this.zoom.k > 1) this.zoom = { ...this.zoom, centre: p.anchors[j]!.p };
       this.say(`Point ${j + 1} of ${n}, ${p.anchors[j]!.kind}.`);
       this.sync();
       this.draw();
@@ -461,15 +474,14 @@ export class OutlineView {
   }
 
   private down(e: PointerEvent): void {
-    if (this.drag || !e.isPrimary || e.button !== 0 || !this.path) return;
+    if (this.drag || this.pan || !e.isPrimary || e.button !== 0 || !this.path) return;
     e.preventDefault();
     this.canvas.focus({ preventScroll: true });
     const at = this.toPart(e);
     const hit = this.pick(at);
     if (!hit) {
-      this.selected = null;
-      this.sync();
-      this.draw();
+      this.pan = { pointer: e.pointerId, from: [e.clientX, e.clientY], start: this.zoom, moved: false };
+      this.canvas.setPointerCapture(e.pointerId);
       return;
     }
     if (hit.kind !== 'handle') this.selected = hit.kind === 'line' ? { ...hit } : hit;
@@ -480,6 +492,16 @@ export class OutlineView {
   }
 
   private move(e: PointerEvent): void {
+    const pan = this.pan;
+    if (pan && e.pointerId === pan.pointer) {
+      const dx = e.clientX - pan.from[0], dy = e.clientY - pan.from[1];
+      if (!pan.moved && Math.hypot(dx, dy) < 2) return;
+      pan.moved = true;
+      const mm = this.xf.dpr / this.xf.s;
+      this.zoom = panned(pan.start, [dx * mm, dy * mm]);
+      this.draw();
+      return;
+    }
     const d = this.drag;
     if (!d || e.pointerId !== d.pointer) return;
     const at = this.toPart(e);
@@ -505,6 +527,18 @@ export class OutlineView {
   }
 
   private up(e: PointerEvent): void {
+    const pan = this.pan;
+    if (pan && e.pointerId === pan.pointer) {
+      this.pan = null;
+      if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
+      if (!pan.moved) {
+        // a click on an empty spot
+        this.selected = null;
+        this.sync();
+        this.draw();
+      }
+      return;
+    }
     const d = this.drag;
     if (!d || e.pointerId !== d.pointer) return;
     this.drag = null;
@@ -530,6 +564,13 @@ export class OutlineView {
   }
 
   private cancel(e: PointerEvent): void {
+    const pan = this.pan;
+    if (pan && e.pointerId === pan.pointer) {
+      this.pan = null;
+      this.zoom = pan.start;
+      this.draw();
+      return;
+    }
     const d = this.drag;
     if (!d || e.pointerId !== d.pointer) return;
     this.drag = null;

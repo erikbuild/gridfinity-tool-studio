@@ -1055,6 +1055,128 @@ test('outline: zoom about the cursor, in steps, and back to fit', async ({ page 
   expect(errors).toEqual([]);
 });
 
+/** Index of the outline point nearest the middle of the canvas, where a zoomed view shows it clear of the bars. */
+const middlePoint = async (page: Page) => {
+  const box = (await page.locator('#outlineCanvas').boundingBox())!;
+  const pts = await outlinePoints(page);
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  const far = (p: { x: number; y: number }) => Math.hypot(p.x - cx, p.y - cy);
+  let best = 0;
+  pts.forEach((p, i) => { if (far(p) < far(pts[best]!)) best = i; });
+  expect(Math.abs(pts[best]!.x - cx)).toBeLessThan(box.width / 2 - 60);
+  expect(Math.abs(pts[best]!.y - cy)).toBeLessThan(box.height / 2 - 160);
+  return best;
+};
+
+test('outline: pan a zoomed view, edit in it, and keep it through a rebuild and a resize', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  const canvas = page.locator('#outlineCanvas');
+  const drag = async (from: { x: number; y: number }, dx: number, dy: number) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + dx, from.y + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+
+  // at fit there is nothing to pan
+  let p0 = await outlinePoints(page);
+  await drag(await emptySpot(page), -40, 25);
+  let p1 = await outlinePoints(page);
+  expect(Math.abs(p1[0]!.x - p0[0]!.x)).toBeLessThan(0.5);
+
+  // zoomed, a drag on an empty spot moves the outline with the pointer
+  await page.locator('#outlineZoomIn').click();
+  await page.locator('#outlineZoomIn').click();
+  p0 = await outlinePoints(page);
+  await drag(await emptySpot(page), -40, 25);
+  p1 = await outlinePoints(page);
+  expect(p1[0]!.x - p0[0]!.x).toBeCloseTo(-40, 0);
+  expect(p1[0]!.y - p0[0]!.y).toBeCloseTo(25, 0);
+
+  // a pan keeps the selected point; a click on an empty spot lets it go
+  const picked = await middlePoint(page);
+  await page.mouse.click(p1[picked]!.x, p1[picked]!.y);
+  await expect(page.locator('#outlineRemove')).toBeEnabled();
+  await drag(await emptySpot(page), 20, 0);
+  await expect(page.locator('#outlineRemove')).toBeEnabled();
+  const spot = await emptySpot(page);
+  await page.mouse.click(spot.x, spot.y);
+  await expect(page.locator('#outlineRemove')).toBeDisabled();
+
+  // a point dragged 3 mm right in the zoomed, panned view moves 3 mm in the part's outline
+  const s = await scaleOf(page);
+  const box = (await canvas.boundingBox())!;
+  const [ox] = JSON.parse((await canvas.getAttribute('data-origin'))!) as [number, number];
+  const m = await middlePoint(page);
+  const pts = await outlinePoints(page);
+  const beforeMm = (pts[m]!.x - box.x - ox) / s;
+  await drag(pts[m]!, 3 * s, 0);
+  await expect.poll(async () => (await sentPath(page))?.anchors[m]?.p[0]).toBeCloseTo(beforeMm + 3, 0);
+  // the rebuild that follows leaves the zoom alone
+  await expect(page.locator('#exp')).toBeEnabled({ timeout: 60_000 });
+  expect(await zoomOf(page)).toBe(2);
+
+  // the wheel is ignored while a point is dragged
+  const held = (await outlinePoints(page))[await middlePoint(page)]!;
+  await page.mouse.move(held.x, held.y);
+  await page.mouse.down();
+  await page.mouse.move(held.x + 10, held.y, { steps: 2 });
+  await page.mouse.wheel(0, -300);
+  expect(await zoomOf(page)).toBe(2);
+  await page.mouse.up();
+
+  // a resize keeps the zoom
+  await page.setViewportSize({ width: 1100, height: 800 });
+  // wait until the pane has been redrawn at its new size
+  await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => Math.abs(c.width / devicePixelRatio - c.getBoundingClientRect().width))).toBeLessThan(1);
+  expect(await zoomOf(page)).toBe(2);
+  await expect(page.locator('#outlineZoomFit')).toHaveText('200%');
+
+  // a cancelled pan puts the view back where it started
+  await page.evaluate(() => {
+    document.getElementById('outlineCanvas')!.addEventListener('pointerdown',
+      (e) => { (window as unknown as { pid: number }).pid = e.pointerId; }, { once: true });
+  });
+  const r0 = await outlinePoints(page);
+  const away = await emptySpot(page);
+  await page.mouse.move(away.x, away.y);
+  await page.mouse.down();
+  await page.mouse.move(away.x - 40, away.y + 25, { steps: 4 });
+  const pid = await page.evaluate(() => (window as unknown as { pid: number }).pid);
+  await canvas.dispatchEvent('pointercancel', { pointerId: pid, isPrimary: true });
+  const r1 = await outlinePoints(page);
+  expect(Math.abs(r1[0]!.x - r0[0]!.x)).toBeLessThan(0.5);
+  await page.mouse.up();
+  expect(errors).toEqual([]);
+});
+
+test('outline: Tab keeps the point it picks in view when zoomed', async ({ page }) => {
+  const errors = pageErrors(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  for (let i = 0; i < 6; i++) await page.locator('#outlineZoomIn').click();
+  await expect(page.locator('#outlineZoomFit')).toHaveText('800%');
+  const canvas = page.locator('#outlineCanvas');
+  await canvas.focus();
+  const box = (await canvas.boundingBox())!;
+  const n = await pointCount(page);
+  for (let i = 0; i < n; i++) {
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#outlineStatus')).toHaveText(new RegExp(`^Point ${i + 1} of ${n}`));
+    const p = (await outlinePoints(page))[i]!;
+    expect(p.x).toBeGreaterThan(box.x);
+    expect(p.x).toBeLessThan(box.x + box.width);
+    expect(p.y).toBeGreaterThan(box.y);
+    expect(p.y).toBeLessThan(box.y + box.height);
+  }
+  expect(errors).toEqual([]);
+});
+
 test('a kit\'s Mixed controls don\'t carry over to a tool without a layout of its own', async ({ page }) => {
   const errors = pageErrors(page);
   await openKit(page);

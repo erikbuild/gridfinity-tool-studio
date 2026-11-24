@@ -490,7 +490,9 @@ test('outline: pan a zoomed view, edit in it, and keep it through a rebuild and 
 
   // a resize keeps the zoom
   await page.setViewportSize({ width: 1100, height: 800 });
-  await expect.poll(() => zoomOf(page)).toBe(2);
+  // wait until the pane has been redrawn at its new size
+  await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => Math.abs(c.width / devicePixelRatio - c.getBoundingClientRect().width))).toBeLessThan(1);
+  expect(await zoomOf(page)).toBe(2);
   await expect(page.locator('#outlineZoomFit')).toHaveText('200%');
 
   // a cancelled pan puts the view back where it started

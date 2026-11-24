@@ -63,7 +63,7 @@ removes a point and refits that stretch to the trace, **Straighten** (S) makes a
 corner** (R) rounds a corner to the radius beside it, and **Detail** refits the whole outline with fewer or more
 points. Scroll over the outline to zoom in on the cursor, up to 800 %. The **−** and **+** buttons in the top row
 zoom in steps, and the percentage between them (or a double-click on an empty spot) fits the outline to the pane
-again. Hold Alt or Option while dragging to stop straight edges snapping level, or to break a smooth point's
+again. Drag an empty spot to pan a zoomed view. Hold Alt or Option while dragging to stop straight edges snapping level, or to break a smooth point's
 handles apart. Keys (with the outline focused): **D** delete, **A** add a point, **C** corner/smooth, **S**
 straighten, **R** round, **−**/**+** less or more detail, Tab to step through points, arrows to nudge (Shift for
 1 mm), Cmd/Ctrl+Z to undo. An edit that would make the outline cross itself is undone when let go. The edited outline is
