@@ -265,7 +265,10 @@ const outlineView = new OutlineView($<HTMLCanvasElement>('outlineCanvas'), {
   round: $<HTMLButtonElement>('outlineRound'), radius: input('outlineRadius'),
   zoomOut: $<HTMLButtonElement>('outlineZoomOut'), zoomFit: $<HTMLButtonElement>('outlineZoomFit'),
   zoomIn: $<HTMLButtonElement>('outlineZoomIn'), addCircle: $<HTMLButtonElement>('outlineAddCircle'),
-  addRect: $<HTMLButtonElement>('outlineAddRect'), controls: $('outlineTop'),
+  addRect: $<HTMLButtonElement>('outlineAddRect'), pointTools: $('outlinePointTools'), wellTools: $('outlineWellTools'),
+  wellSize: input('outlineWellSize'), wellSizeLabel: $('outlineWellSizeL'), wellBy: $('outlineWellBy'),
+  wellSize2: input('outlineWellSize2'), wellDeeper: input('outlineWellDeeper'),
+  wellRemove: $<HTMLButtonElement>('outlineWellRemove'), wellNote: $('outlineWellNote'), controls: $('outlineTop'),
 }, {
   change(path, _said, mirrored) {
     editOutlinePart((pl) => {

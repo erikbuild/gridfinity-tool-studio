@@ -67,15 +67,23 @@
       <p id="outlineDetailNote" hidden>How far the outline may stray from the trace. Larger means fewer points.</p>
       <div class="layout-bar outline-bar">
         <div class="btn-pair">
-          <button class="btn" id="outlineKind" disabled>Make corner</button>
-          <button class="btn" id="outlineStraight" disabled>Straighten</button>
-          <button class="btn" id="outlineRemove" disabled>Delete point</button>
-          <span class="outline-round"><button class="btn" id="outlineRound" disabled>Round corner</button><input type="number" id="outlineRadius" min="0.5" max="20" step="0.5" value="2" aria-label="Corner radius in mm"><span>mm</span></span>
-          <button class="btn" id="outlineReset" disabled>Reset to trace</button>
+          <span class="outline-tools" id="outlinePointTools">
+            <button class="btn" id="outlineKind" disabled>Make corner</button>
+            <button class="btn" id="outlineStraight" disabled>Straighten</button>
+            <button class="btn" id="outlineRemove" disabled>Delete point</button>
+            <span class="outline-round"><button class="btn" id="outlineRound" disabled>Round corner</button><input type="number" id="outlineRadius" min="0.5" max="20" step="0.5" value="2" aria-label="Corner radius in mm"><span>mm</span></span>
+            <button class="btn" id="outlineReset" disabled>Reset to trace</button>
+          </span>
+          <span class="outline-tools" id="outlineWellTools" hidden>
+            <span class="outline-field"><span id="outlineWellSizeL">Ø</span><input type="number" id="outlineWellSize" min="2" max="200" step="0.5" aria-label="Well diameter in mm"><span id="outlineWellBy">×</span><input type="number" id="outlineWellSize2" min="2" max="200" step="0.5" aria-label="Well length in mm"><span>mm</span></span>
+            <span class="outline-field" title="How far below the pocket's floor the well is cut"><label for="outlineWellDeeper">Deeper</label><input type="number" id="outlineWellDeeper" min="0.5" max="30" step="0.5"><span>mm</span></span>
+            <button class="btn" id="outlineWellRemove" aria-label="Delete well">Delete</button>
+            <span class="outline-well-note" id="outlineWellNote"></span>
+          </span>
         </div>
-        <div class="layout-status" id="outlineStatus" role="status" aria-live="polite">Drag a point, a handle or the outline. Double-click to add a point or switch corner and smooth. Scroll to zoom, and drag an empty spot to pan.</div>
+        <div class="layout-status" id="outlineStatus" role="status" aria-live="polite">Drag a point, a handle or the outline. Double-click to add a point or switch corner and smooth. Scroll to zoom, and drag an empty spot to pan. Add a well to deepen the pocket at one spot.</div>
       </div>
-      <p id="outlineKeys" hidden>Tab steps through the points. Arrow keys move a point 0.1 mm, with Shift 1 mm. D or Delete removes it, A adds a point after it (or on the picked stretch of outline), C switches it between corner and smooth, S straightens the segment after it, R rounds a corner to the radius beside Round corner. Minus gives less detail (fewer points), plus more. Command or Control Z undoes. Hold Option or Alt while dragging to stop straight edges snapping level, or to break a smooth point's handles apart. The Zoom out and Zoom in buttons magnify the outline up to 800%, and the percentage between them fits it to the pane again.</p>
+      <p id="outlineKeys" hidden>Tab steps through the points. Arrow keys move a point 0.1 mm, with Shift 1 mm. D or Delete removes it, A adds a point after it (or on the picked stretch of outline), C switches it between corner and smooth, S straightens the segment after it, R rounds a corner to the radius beside Round corner. Minus gives less detail (fewer points), plus more. Command or Control Z undoes. Hold Option or Alt while dragging to stop straight edges snapping level, or to break a smooth point's handles apart. The Zoom out and Zoom in buttons magnify the outline up to 800%, and the percentage between them fits it to the pane again. A well makes the pocket deeper at one spot: the Circle and Rectangle buttons add one. Tab goes on from the last point through the wells. Arrow keys move a well, D or Delete removes it, and its size and depth are the number fields below the outline.</p>
     </section>
     <section class="view trace" id="tracePane" role="tabpanel" aria-labelledby="tabTrace">
       <canvas id="flat"></canvas>

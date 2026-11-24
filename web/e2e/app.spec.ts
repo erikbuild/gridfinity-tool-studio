@@ -1557,3 +1557,219 @@ test('outline: a well drag held while the part changes does not land on the next
   expect(Math.hypot(again.at.x - well!.at.x, again.at.y - well!.at.y)).toBeLessThan(1);
   expect(errors).toEqual([]);
 });
+
+/** Type a value into a number field and commit it with Enter. */
+const fillField = async (page: Page, id: string, value: string) => {
+  await page.locator(`#${id}`).fill(value);
+  await page.keyboard.press('Enter');
+};
+
+test('outline: a selected well is sized and deepened by its fields, and by keys', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  // with no well picked the bar holds the outline's own tools
+  await expect(page.locator('#outlineKind')).toBeVisible();
+  await expect(page.locator('#outlineWellRemove')).toBeHidden();
+
+  // a picked circle: its diameter and depth take the tools' place
+  await page.locator('#outlineAddCircle').click();
+  await expect(page.locator('#outlineWellRemove')).toBeVisible();
+  await expect(page.locator('#outlineKind')).toBeHidden();
+  await expect(page.locator('#outlineReset')).toBeHidden();
+  await expect(page.locator('#outlineWellSize')).toHaveValue('10');
+  await expect(page.locator('#outlineWellSize')).toHaveAttribute('aria-label', 'Well diameter in mm');
+  await expect(page.locator('#outlineWellSizeL')).toBeVisible();
+  await expect(page.locator('#outlineWellSize2')).toBeHidden();
+  await expect(page.locator('#outlineWellDeeper')).toHaveValue('2');
+  await fillField(page, 'outlineWellSize', '8');
+  await expect.poll(async () => (await sentWells(page))?.[0]?.d).toBe(8);
+  await expect(page.locator('#outlineStatus')).toHaveText('Well 1: 8 mm across.');
+  // out of range is brought within it, and the field shows what was kept; an empty field changes nothing
+  await fillField(page, 'outlineWellSize', '999');
+  await expect.poll(async () => (await sentWells(page))![0]!.d).toBe(200);
+  await expect(page.locator('#outlineWellSize')).toHaveValue('200');
+  await fillField(page, 'outlineWellSize', '');
+  await expect(page.locator('#outlineWellSize')).toHaveValue('200');
+  await fillField(page, 'outlineWellSize', '8');
+  await expect.poll(async () => (await sentWells(page))![0]!.d).toBe(8);
+
+  // deeper than the bin has room for: a 3U bin leaves 1.05 mm under a 10 mm pocket, and none under its deepest
+  await expect(page.locator('#outlineWellNote')).toHaveText('Only 1.05 mm fits');
+  await fillField(page, 'outlineWellDeeper', '4');
+  await expect.poll(async () => (await sentWells(page))![0]!.deeper).toBe(4);
+  await expect(page.locator('#outlineStatus')).toHaveText('Well 1: 4 mm deeper. Only 1.05 mm fits under this pocket. Raise Height or lower Depth.');
+  await expect(page.locator('#outlineWellNote')).toHaveText('Only 1.05 mm fits');
+  await expect(page.locator('#outlineWellNote')).toHaveAttribute('title', 'Only 1.05 mm fits under this pocket. Raise Height or lower Depth.');
+  await fillField(page, 'outlineWellDeeper', '1');
+  await expect(page.locator('#outlineWellNote')).toHaveText('');
+  await expect(page.locator('#outlineStatus')).toHaveText('Well 1: 1 mm deeper.');
+  await fillField(page, 'outlineWellDeeper', '4');
+  await setSlider(page, 'depth', 11.5);
+  await expect(page.locator('#outlineWellNote')).toHaveText('No room under this pocket');
+  await setSlider(page, 'depth', 10);
+  await expect(page.locator('#outlineWellNote')).toHaveText('Only 1.05 mm fits');
+  await setSlider(page, 'u', 5);
+  await expect(page.locator('#outlineWellNote')).toHaveText('');
+  await expect(page.locator('#outlineWellNote')).toHaveAttribute('title', '');
+
+  // a picked rectangle has a width and a length
+  await page.locator('#outlineAddRect').click();
+  await expect(page.locator('#outlineWellSize')).toHaveValue('12');
+  await expect(page.locator('#outlineWellSize')).toHaveAttribute('aria-label', 'Well width in mm');
+  await expect(page.locator('#outlineWellSizeL')).toBeHidden();
+  await expect(page.locator('#outlineWellSize2')).toBeVisible();
+  await expect(page.locator('#outlineWellSize2')).toHaveValue('8');
+  await fillField(page, 'outlineWellSize2', '20');
+  await expect.poll(async () => (await sentWells(page))?.[1]?.h).toBe(20);
+  expect((await sentWells(page))![1]!.w).toBe(12);
+  await expect(page.locator('#outlineStatus')).toHaveText('Well 2: 12 × 20 mm.');
+
+  // keys: Escape lets go, Shift+Tab from nothing picks the last well, arrows nudge it
+  await page.locator('#outlineCanvas').focus();
+  await page.keyboard.press('Escape');
+  expect(await selectedWell(page)).toBe('');
+  await expect(page.locator('#outlineKind')).toBeVisible();
+  await page.keyboard.press('Shift+Tab');
+  expect(await selectedWell(page)).toBe('1');
+  await expect(page.locator('#outlineStatus')).toHaveText('Well 2 of 2: rectangle, 12 × 20 mm, 2 mm deeper.');
+  const at = (await sentWells(page))![1]!;
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(async () => (await sentWells(page))![1]!.x).toBeCloseTo(at.x + 1, 6);
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(async () => (await sentWells(page))![1]!.y).toBeCloseTo(at.y + 0.1, 6);
+  // Tab past the last well moves on; back on the canvas, Shift+Tab steps to the well before
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#outlineCanvas')).not.toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#outlineCanvas')).toBeFocused();
+  expect(await selectedWell(page)).toBe('1');
+  await page.keyboard.press('Shift+Tab');
+  expect(await selectedWell(page)).toBe('0');
+  await expect(page.locator('#outlineStatus')).toHaveText('Well 1 of 2: circle, 8 mm across, 4 mm deeper.');
+  // and Shift+Tab before the first well is the last point of the outline; Tab comes back
+  const n = await pointCount(page);
+  await page.keyboard.press('Shift+Tab');
+  expect(await selectedWell(page)).toBe('');
+  await expect(page.locator('#outlineStatus')).toHaveText(new RegExp(`^Point ${n} of ${n},`));
+  await page.keyboard.press('Tab');
+  expect(await selectedWell(page)).toBe('0');
+
+  // D removes the picked well (undo brings it back), and so does Delete well, which hands the focus to the canvas
+  await page.keyboard.press('d');
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  expect((await sentWells(page))![0]!.kind).toBe('rect');
+  expect(await selectedWell(page)).toBe('');
+  await expect(page.locator('#outlineStatus')).toHaveText('Well 1 removed.');
+  await expect(page.locator('#outlineKind')).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(2);
+  await page.keyboard.press('Shift+Tab');
+  expect(await selectedWell(page)).toBe('1');
+  await page.locator('#outlineWellRemove').focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  expect((await sentWells(page))![0]!.kind).toBe('circle');
+  await expect(page.locator('#outlineCanvas')).toBeFocused();
+  await expect(page.locator('#outlineWellRemove')).toBeHidden();
+
+  // undoing the well that is picked lets go of it: the outline's tools come back
+  await page.locator('#outlineAddRect').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(2);
+  expect(await selectedWell(page)).toBe('1');
+  await expect(page.locator('#outlineWellRemove')).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  expect(await selectedWell(page)).toBe('');
+  await expect(page.locator('#outlineWellRemove')).toBeHidden();
+  await expect(page.locator('#outlineKind')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+/** Volume (mm³) and bounding box of a binary STL. */
+function stlSolid(stl: Buffer): { volume: number; min: number[]; max: number[] } {
+  const triangles = stl.readUInt32LE(80);
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  let volume = 0;
+  for (let t = 0; t < triangles; t++) {
+    const v = [0, 1, 2].map((k) => [0, 1, 2].map((c) => stl.readFloatLE(84 + t * 50 + 12 + (k * 3 + c) * 4)));
+    const [a, b, c] = v as [number[], number[], number[]];
+    volume += (a[0]! * (b[1]! * c[2]! - b[2]! * c[1]!) - a[1]! * (b[0]! * c[2]! - b[2]! * c[0]!) + a[2]! * (b[0]! * c[1]! - b[1]! * c[0]!)) / 6;
+    for (const q of v) q.forEach((x, k) => { min[k] = Math.min(min[k]!, x); max[k] = Math.max(max[k]!, x); });
+  }
+  return { volume, min, max };
+}
+
+test('a well deepens the exported bin under the part and nowhere else', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  const save = async () => {
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), page.locator('#exp').click()]);
+    const stl = readFileSync((await download.path())!);
+    checkStl(stl);
+    return stlSolid(stl);
+  };
+  // 5U leaves 15 mm under the 10 mm pocket
+  await setSlider(page, 'u', 5);
+  const cells = await page.locator('#cells').textContent();
+  const plain = await save();
+  expect(plain.volume).toBeGreaterThan(100_000);
+
+  // a 10 mm round well on the middle of the finger slot (10% of the pocket's length above its middle), 3 mm deeper
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  const s = await scaleOf(page);
+  const [, ph] = await pocketSize(page);
+  const [well] = await wellsOnScreen(page);
+  await drag(page, well!.at, { x: well!.at.x, y: well!.at.y - 0.1 * ph * s });
+  await fillField(page, 'outlineWellDeeper', '3');
+  await expect.poll(async () => (await sentWells(page))![0]!.deeper).toBe(3);
+  await expect(page.locator('#outlineWellNote')).toHaveText('');
+  const welled = await save();
+
+  // the 64-sided circle it is cut as, 3 mm down: nothing else about the bin changes
+  const disc = 32 * 25 * Math.sin((2 * Math.PI) / 64);
+  expect(Math.abs(plain.volume - welled.volume - disc * 3)).toBeLessThan(0.02 * disc * 3);
+  for (const k of [0, 1, 2]) {
+    expect(welled.min[k]).toBeCloseTo(plain.min[k]!, 3);
+    expect(welled.max[k]).toBeCloseTo(plain.max[k]!, 3);
+  }
+  await expect(page.locator('#cells')).toHaveText(cells!);
+  expect(errors).toEqual([]);
+});
+
+test('a kit part keeps its wells through a reload', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await openKit(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await expect(page.locator('#outlineParts [aria-selected=true]')).toHaveText('Part 1');
+  await page.locator('#outlineAddRect').click();
+  await expect.poll(async () => (await sentWells(page, 0))?.length).toBe(1);
+  await fillField(page, 'outlineWellDeeper', '3.5');
+  await expect.poll(async () => (await sentWells(page, 0))![0]!.deeper).toBe(3.5);
+  const saved = (await sentWells(page, 0))![0]!;
+  // the other part has none of its own
+  await page.locator('#outlineParts [role=option]').nth(1).click();
+  await expect(page.locator('#outlineParts [aria-selected=true]')).toHaveText('Part 2');
+  await expect.poll(() => wellsOnScreen(page)).toEqual([]);
+  await expect(page.locator('#outlineWellRemove')).toBeHidden();
+  // the layout is saved half a second after its last change
+  await page.waitForTimeout(700);
+  await page.reload();
+  await open(page);
+  await page.locator('#tool').selectOption(KIT);
+  await expect(page.locator('#exp')).toBeEnabled({ timeout: 60_000 });
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineParts [aria-selected=true]')).toHaveText('Part 1');
+  await expect.poll(async () => (await wellsOnScreen(page)).length).toBe(1);
+  await expect.poll(async () => (await sentWells(page, 0))?.[0]).toEqual(saved);
+  expect((await sentWells(page, 1)) ?? null).toBeNull();
+  expect(errors).toEqual([]);
+});

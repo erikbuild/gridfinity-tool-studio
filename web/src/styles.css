@@ -335,8 +335,13 @@ section.view.outline{background:var(--bg-canvas)}
 .btn.mini[aria-pressed=true]{background:var(--bg-field);box-shadow:var(--shadow-pill)}
 .layout-bar .btn.arrange{pointer-events:auto;height:28px;font:var(--t-subhead);flex:none}
 .outline-bar .btn{height:28px;font:var(--t-subhead)}
-.outline-round{display:flex;align-items:center;gap:4px;font:var(--t-subhead);color:var(--label-2)}
-.outline-round input{width:52px;height:28px;border:0;border-radius:var(--r-control);background:var(--bg-field);color:var(--label);
+.outline-round,.outline-field{display:flex;align-items:center;gap:4px;font:var(--t-subhead);color:var(--label-2)}
+.outline-field + .outline-field{margin-left:6px}
+.outline-tools{display:contents}
+.outline-tools[hidden]{display:none}
+.outline-well-note{align-self:center;font:var(--t-subhead);color:var(--warning);white-space:nowrap}
+.outline-well-note:empty{display:none}
+.outline-round input,.outline-field input{width:52px;height:28px;border:0;border-radius:var(--r-control);background:var(--bg-field);color:var(--label);
   font:var(--t-subhead);text-align:right;padding:0 6px}
 .pane-switch.glass{position:absolute;top:8px;left:8px;height:36px;padding:4px;display:flex;gap:2px;z-index:6}
 .pane-switch button{height:28px;padding:0 12px;border:0;border-radius:14px;background:none;color:var(--label-2);

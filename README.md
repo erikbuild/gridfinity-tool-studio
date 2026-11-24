@@ -72,6 +72,21 @@ back to the traced one. With **Symmetric tool** on, the outline is edited as a m
 axis (drawn dashed): edit either side and the other follows, and the two points on the axis slide along it. An
 outline edited with Symmetric off no longer takes Symmetric until it is reset.
 
+## Making the pocket deeper at one spot
+
+Some tools have something sticking out of their back: a pivot bolt, an adjusting wheel, a lever. A **well** makes
+the pocket deeper just there, so the tool lies flat. In the **Outline** pane, **+ Circle** or **+ Rectangle** adds
+one at the middle of the view. Drag it over the spot in the photo and drag one of its square grips to resize it, or
+type its size in the fields under the outline. **Deeper** is how far below the pocket's floor it is cut. A well
+belongs to its part: it turns and moves with it in the layout, is saved with it, and is undone with Cmd/Ctrl+Z.
+
+Only the part of a well inside the pocket is cut (that part is tinted), so a well never changes the bin's size or
+its outside. The bin's floor limits a well as it limits a pocket: when the bin has no room for all of its depth,
+the bar says how much fits, and raising **Height** or lowering **Depth** makes room. A well's floor gets the
+**Bottom round** setting. Keys, with the outline focused: Tab goes on from the last point through the wells, arrows
+nudge the picked well (Shift for 1 mm), **D** or Delete removes it. A part can have up to 12 wells. They show in
+the 3D preview and the STL, not in the Layout or Trace panes or the SVG and DXF exports.
+
 ## What you can tune
 
 | Setting | What it does |
@@ -84,6 +99,7 @@ outline edited with Symmetric off no longer takes Symmetric until it is reset.
 | Depth | How deep the tool pocket is |
 | Top fillet | Rounded lead‑in at the pocket opening |
 | Bottom round | Rounds the pocket floor into the walls |
+| Wells | Deeper spots in a part's pocket floor, each a circle or a rectangle, for whatever sticks out of the tool's back (Outline pane) |
 | Holes | Base holes per gridfinity cell corner: 6×2 mm magnets (6.5 × 2.4 mm), M3 screws (3 × 6 mm) or both |
 | Corners only | Puts the holes only at the bin's four outer corners |
 | Stacking lip | The rim that lets bins stack; off gives a flat top and 4.4 mm more pocket depth |

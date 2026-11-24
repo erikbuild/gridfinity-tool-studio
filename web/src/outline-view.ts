@@ -8,9 +8,13 @@
 // steps (zoom.ts); the percentage, or a double-click on an empty spot, fits the part to the pane again. A drag on an
 // empty spot pans a zoomed view, and a click there deselects. The part's wells (geometry/well.ts), the deeper spots
 // in its pocket's floor, are drawn over the photo: one is added with the buttons, picked with a click, moved by
-// its body and resized by the grips it shows while it is picked.
+// its body and resized by the grips it shows while it is picked. While a well is picked the bar holds its size and
+// depth instead of the outline's tools, and says when the bin has no room for all of that depth.
 import { bounds, type Ring, type Vec2 } from './geometry/pocket';
-import { cleanWells, hitWell, MAX_WELLS, moveWell, newWell, resizeWell, wellGrips, wellRing, type Well } from './geometry/well';
+import {
+  cleanWells, deepenedWell, hitWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, wellGrips, wellRing, wellRoom,
+  type Well,
+} from './geometry/well';
 import type { Placement } from './kit';
 import { flatten, flattenCubic, insertAnchor, nearest, nearestOnCubic, segment, straightenSegment, type BezierPath } from './path/bezier';
 import { bendSegment, deleteAnchor, isValid, moveAnchor, moveHandle, refit, roundCorner, toggleKind } from './path/edit';
@@ -86,8 +90,11 @@ interface Xf { s: number; ox: number; oy: number; dpr: number }
 
 /** A number of millimetres without trailing zeros: 2.5, 10, 3.25. */
 const trim = (v: number) => String(+v.toFixed(2));
-/** A well's size in words. */
+/** A well's size in words, and the well itself. */
 const sizeOf = (w: Well) => (w.kind === 'circle' ? `${trim(w.d)} mm across` : `${trim(w.w)} × ${trim(w.h)} mm`);
+const describe = (w: Well) => `${w.kind === 'circle' ? 'circle' : 'rectangle'}, ${sizeOf(w)}, ${trim(w.deeper)} mm deeper`;
+/** A number field's value; an empty field is not a number. */
+const typed = (el: HTMLInputElement) => (el.value.trim() === '' ? NaN : +el.value);
 
 export class OutlineView {
   private readonly ctx: CanvasRenderingContext2D;
@@ -124,6 +131,11 @@ export class OutlineView {
     round: HTMLButtonElement; radius: HTMLInputElement;
     zoomOut: HTMLButtonElement; zoomFit: HTMLButtonElement; zoomIn: HTMLButtonElement;
     addCircle: HTMLButtonElement; addRect: HTMLButtonElement;
+    /** The bar's two sets of tools: the outline's, and the picked well's (shown in their place). */
+    pointTools: HTMLElement; wellTools: HTMLElement;
+    /** The picked well's diameter or width (with its "Ø"), the "×" and length a rectangle adds, and its depth. */
+    wellSize: HTMLInputElement; wellSizeLabel: HTMLElement; wellBy: HTMLElement; wellSize2: HTMLInputElement;
+    wellDeeper: HTMLInputElement; wellRemove: HTMLButtonElement; wellNote: HTMLElement;
     /** The controls over the top of the pane, which wrap onto more rows when it is narrow. */
     controls: HTMLElement;
   }, private readonly hooks: OutlineHooks) {
@@ -141,6 +153,10 @@ export class OutlineView {
     ui.zoomFit.addEventListener('click', () => this.zoomTo(1));
     ui.addCircle.addEventListener('click', () => this.addWell('circle'));
     ui.addRect.addEventListener('click', () => this.addWell('rect'));
+    ui.wellSize.addEventListener('change', () => this.sizeWell());
+    ui.wellSize2.addEventListener('change', () => this.sizeWell());
+    ui.wellDeeper.addEventListener('change', () => this.deepenWell());
+    ui.wellRemove.addEventListener('click', () => this.removeWell());
     ui.detail.addEventListener('input', () => this.detail(false));
     ui.detail.addEventListener('change', () => this.detail(true));
     ui.kind.addEventListener('click', () => this.toggleSelected());
@@ -305,6 +321,42 @@ export class OutlineView {
     this.ui.round.disabled = point?.kind !== 'corner';
     this.ui.detail.disabled = !this.kit;
     this.ui.addCircle.disabled = this.ui.addRect.disabled = !this.kit || !p || this.wells.length >= MAX_WELLS;
+    this.syncWell(false);
+  }
+
+  /** The bar's tools: the picked well's size and depth, or the outline's when none is picked. A field being typed
+   * in keeps what is typed unless `force`. A control that goes out of sight while it has the focus hands the focus
+   * to the canvas. */
+  private syncWell(force: boolean): void {
+    const { pointTools, wellTools, wellSize, wellSizeLabel, wellBy, wellSize2, wellDeeper, wellNote } = this.ui;
+    const w = this.kit && this.well !== null ? this.wells[this.well] : undefined;
+    const focused = [pointTools, wellTools].find((el) => el.contains(document.activeElement));
+    pointTools.hidden = !!w;
+    wellTools.hidden = !w;
+    if (focused?.hidden) this.canvas.focus({ preventScroll: true });
+    if (!w) return;
+    const show = (el: HTMLInputElement, v: number) => {
+      if (force || el !== document.activeElement) el.value = trim(v);
+    };
+    const round = w.kind === 'circle';
+    wellSizeLabel.hidden = !round;
+    wellBy.hidden = wellSize2.hidden = round;
+    wellSize.setAttribute('aria-label', round ? 'Well diameter in mm' : 'Well width in mm');
+    show(wellSize, round ? w.d : w.w);
+    if (!round) show(wellSize2, w.h);
+    show(wellDeeper, w.deeper);
+    const fit = this.wellFit(w);
+    wellNote.textContent = fit?.short ?? '';
+    wellNote.title = fit?.full ?? '';
+  }
+
+  /** What to say when the bin has no room for all of a well's depth under the part's pocket; null when it has. */
+  private wellFit(w: Well): { short: string; full: string } | null {
+    const room = wellRoom(this.kit!.maxDepth, this.kit!.placement.depth);
+    if (w.deeper <= room + 1e-9) return null;
+    return room > 0
+      ? { short: `Only ${trim(room)} mm fits`, full: `Only ${trim(room)} mm fits under this pocket. Raise Height or lower Depth.` }
+      : { short: 'No room under this pocket', full: 'This pocket is as deep as the bin allows, so the well is not cut. Raise Height or lower Depth.' };
   }
 
   // ---- zoom
@@ -354,6 +406,36 @@ export class OutlineView {
     this.well = this.wells.length;
     this.canvas.focus({ preventScroll: true });
     this.commitWells([...this.wells, w], `${kind === 'circle' ? 'Circle' : 'Rectangle'} well added: ${sizeOf(w)}, ${trim(w.deeper)} mm deeper.`);
+  }
+
+  /** Commit a change to the picked well. */
+  private editWell(edit: (w: Well) => Well, said: (w: Well, i: number) => string): void {
+    const i = this.well;
+    const w = i === null ? undefined : this.wells[i];
+    if (i === null || !w || !this.kit) return;
+    const next = edit(w);
+    this.commitWells(this.wells.map((q, k) => (k === i ? next : q)), said(next, i));
+  }
+
+  /** The size fields were changed: the picked well takes them, and they show what it kept. */
+  private sizeWell(): void {
+    this.editWell((w) => sizedWell(w, typed(this.ui.wellSize), typed(this.ui.wellSize2)), (w, i) => `Well ${i + 1}: ${sizeOf(w)}.`);
+    this.syncWell(true);
+  }
+
+  private deepenWell(): void {
+    this.editWell((w) => deepenedWell(w, typed(this.ui.wellDeeper)), (w, i) => {
+      const fit = this.wellFit(w);
+      return `Well ${i + 1}: ${trim(w.deeper)} mm deeper.${fit ? ` ${fit.full}` : ''}`;
+    });
+    this.syncWell(true);
+  }
+
+  private removeWell(): void {
+    const i = this.well;
+    if (i === null || !this.wells[i]) return;
+    this.well = null;
+    this.commitWells(this.wells.filter((_, k) => k !== i), `Well ${i + 1} removed.`);
   }
 
   /** The well under `at` (part mm), or the picked well's grip there. */
@@ -464,19 +546,23 @@ export class OutlineView {
     const mod = e.metaKey || e.ctrlKey;
     const n = p.anchors.length;
     const i = this.pointIndex();
+    const wi = this.well;
     if (mod && e.key.toLowerCase() === 'z') {
       this.hooks.undo(e.shiftKey);
     } else if (mod) {
       return;
     } else if (e.key === 'Tab') {
-      // step through the points, then let focus move on
-      const j = i === null ? (e.shiftKey ? n - 1 : 0) : i + (e.shiftKey ? -1 : 1);
-      if (j < 0 || j >= n) return;
-      this.selected = { kind: 'point', i: j };
-      this.well = null;
-      // a zoomed view follows the point, so it is never picked out of sight
-      if (this.zoom.k > 1) this.zoom = { ...this.zoom, centre: p.anchors[j]!.p };
-      this.say(`Point ${j + 1} of ${n}, ${p.anchors[j]!.kind}.`);
+      // step through the points and then the wells, then let focus move on
+      const m = this.wells.length;
+      const from = i ?? (wi === null ? null : n + wi);
+      const j = from === null ? (e.shiftKey ? n + m - 1 : 0) : from + (e.shiftKey ? -1 : 1);
+      if (j < 0 || j >= n + m) return;
+      const w = this.wells[j - n];
+      this.selected = w ? null : { kind: 'point', i: j };
+      this.well = w ? j - n : null;
+      // a zoomed view follows what is picked, so it is never picked out of sight
+      if (this.zoom.k > 1) this.zoom = { ...this.zoom, centre: w ? [w.x, w.y] : p.anchors[j]!.p };
+      this.say(w ? `Well ${j - n + 1} of ${m}: ${describe(w)}.` : `Point ${j + 1} of ${n}, ${p.anchors[j]!.kind}.`);
       this.sync();
       this.draw();
     } else if (e.key === 'Escape') {
@@ -485,15 +571,20 @@ export class OutlineView {
       this.well = null;
       this.sync();
       this.draw();
-    } else if (e.key.startsWith('Arrow') && i !== null) {
+    } else if (e.key.startsWith('Arrow') && (i !== null || wi !== null)) {
       const d = e.shiftKey ? 1 : 0.1;
       const [dx, dy] = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key] ?? [0, 0];
-      const a = p.anchors[i]!.p;
-      const to: Vec2 = [a[0] + dx!, a[1] + dy!];
-      if (this.axis && this.half) this.commit(null, `Point ${i + 1} moved.`, mirrorMoveAnchor(this.axis, this.half, i, to, false));
-      else this.commit(moveAnchor(p, i, to, false), `Point ${i + 1} moved.`);
-    } else if ((e.key === 'Delete' || e.key === 'Backspace' || e.key === 'd' || e.key === 'D') && i !== null) {
-      this.removeSelected();
+      if (i === null) {
+        this.editWell((w) => moveWell(w, [w.x + dx!, w.y + dy!], bounds(this.kit!.part.pocket)), (_w, k) => `Well ${k + 1} moved.`);
+      } else {
+        const a = p.anchors[i]!.p;
+        const to: Vec2 = [a[0] + dx!, a[1] + dy!];
+        if (this.axis && this.half) this.commit(null, `Point ${i + 1} moved.`, mirrorMoveAnchor(this.axis, this.half, i, to, false));
+        else this.commit(moveAnchor(p, i, to, false), `Point ${i + 1} moved.`);
+      }
+    } else if ((e.key === 'Delete' || e.key === 'Backspace' || e.key === 'd' || e.key === 'D') && (i !== null || wi !== null)) {
+      if (i === null) this.removeWell();
+      else this.removeSelected();
     } else if (e.key === 'a' || e.key === 'A') {
       this.addPoint();
     } else if (e.key === '-' || e.key === '_' || e.key === '=' || e.key === '+') {

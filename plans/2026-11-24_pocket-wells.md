@@ -379,3 +379,15 @@ Expected: PASS, with clean output.
 git add web README.md docs/design-spec.md
 git commit -m "feat(web): size, deepen, nudge and delete the selected well"
 ```
+
+---
+
+## Changes during the build
+
+| What the plan said | What was built | Why |
+|---|---|---|
+| Edits round every number to 0.01 mm | Sizes and depth to 0.01 mm, positions to 0.001 mm | Half a size is then exact, so a resized rectangle's fixed corner does not creep |
+| (nothing) | Adding a well moves the focus to the canvas | Arrows, Delete and undo then act on the new well at once |
+| The note reads "Only 1.05 mm fits. Raise Height or lower Depth." | The note reads "Only 1.05 mm fits" (or "No room under this pocket"); the full sentence is its tooltip, and the status says it when the depth is set | The bar is 450 to 570 px wide in common windows |
+| A **Delete well** button | It reads **Delete**, with the accessible name "Delete well" | The longer label pushed the note out of a 1200 px window's pane |
+| Eight new bin tests fail first | Three failed first; five passed already | A well inside a pocket was already cut right by "the deeper pocket wins". The three pin what `below` changes: the pocket's top is never opened, a shallow well keeps its full opening, and a 0.02 mm well is not cut |
