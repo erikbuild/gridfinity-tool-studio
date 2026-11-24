@@ -1390,3 +1390,170 @@ test('outline: a symmetric part is edited as a mirrored pair', async ({ page }) 
   await expect(page.locator('#sym')).toBeDisabled();
   expect(errors).toEqual([]);
 });
+
+// ---- wells: deeper spots in a part's pocket floor, placed in the Outline pane
+type SentWell = { kind: string; x: number; y: number; d?: number; w?: number; h?: number; deeper: number };
+/** The wells of placement `i` in the layout last sent with an outline request. */
+const sentWells = async (page: Page, i = 0) =>
+  ((await lastLayout(page))?.placements[i] as (SentPlacement & { wells?: SentWell[] }) | undefined)?.wells;
+/** Each well's centre and grips on the outline canvas (page px). */
+const wellsOnScreen = async (page: Page) => {
+  const box = (await page.locator('#outlineCanvas').boundingBox())!;
+  const wells = JSON.parse((await page.locator('#outlineCanvas').getAttribute('data-wells')) ?? '[]') as { at: [number, number]; grips: [number, number][] }[];
+  const px = ([x, y]: [number, number]) => ({ x: box.x + x, y: box.y + y });
+  return wells.map((w) => ({ at: px(w.at), grips: w.grips.map(px) }));
+};
+const selectedWell = (page: Page) => page.locator('#outlineCanvas').getAttribute('data-well');
+/** The pocket's width and length (mm), as the inspector lists them. */
+const pocketSize = async (page: Page) => (await page.locator('#pocketDims').textContent())!.match(/[\d.]+/g)!.slice(0, 2).map(Number) as [number, number];
+const undo = async (page: Page) => {
+  await page.locator('#outlineCanvas').focus();
+  await page.keyboard.press('ControlOrMeta+z');
+};
+
+test('outline: a well is added, moved and resized, and undo takes each step back', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await expect(page.locator('#outlineAddCircle')).toBeEnabled();
+  await expect(page.locator('#outlineAddRect')).toBeEnabled();
+  expect((await sentWells(page)) ?? null).toBeNull();
+  expect(await wellsOnScreen(page)).toEqual([]);
+  expect(await selectedWell(page)).toBe('');
+
+  // a circle appears in the middle of the view, picked
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await wellsOnScreen(page)).length).toBe(1);
+  expect(await selectedWell(page)).toBe('0');
+  await expect(page.locator('#outlineStatus')).toHaveText('Circle well added: 10 mm across, 2 mm deeper.');
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  const made = (await sentWells(page))![0]!;
+  expect(made).toMatchObject({ kind: 'circle', d: 10, deeper: 2 });
+
+  // dragged by its middle onto the left end of the finger slot, where the pocket is clear of the outline
+  const s = await scaleOf(page);
+  const [pw, ph] = await pocketSize(page);
+  const to = { x: made.x - pw / 2 + 10.5, y: made.y - 0.1 * ph };
+  let wells = await wellsOnScreen(page);
+  await drag(page, wells[0]!.at, { x: wells[0]!.at.x + (to.x - made.x) * s, y: wells[0]!.at.y + (to.y - made.y) * s });
+  await expect.poll(async () => Math.abs((await sentWells(page))![0]!.x - to.x)).toBeLessThan(0.5);
+  expect(Math.abs((await sentWells(page))![0]!.y - to.y)).toBeLessThan(0.5);
+  expect((await sentWells(page))![0]!.d).toBe(10);
+  const moved = (await sentWells(page))![0]!;
+
+  // its first grip dragged 3 mm further out: 16 mm across, about the same centre
+  wells = await wellsOnScreen(page);
+  expect(wells[0]!.grips).toHaveLength(4);
+  await drag(page, wells[0]!.grips[0]!, { x: wells[0]!.grips[0]!.x + 3 * s, y: wells[0]!.grips[0]!.y });
+  await expect.poll(async () => Math.abs((await sentWells(page))![0]!.d! - 16)).toBeLessThan(1);
+  expect((await sentWells(page))![0]).toMatchObject({ x: moved.x, y: moved.y });
+
+  // a rectangle, added where the circle first was and picked instead of it
+  await page.locator('#outlineAddRect').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(2);
+  expect(await selectedWell(page)).toBe('1');
+  expect((await sentWells(page))![1]).toMatchObject({ kind: 'rect', x: made.x, y: made.y, w: 12, h: 8, deeper: 2 });
+  await expect(page.locator('#outlineStatus')).toHaveText('Rectangle well added: 12 × 8 mm, 2 mm deeper.');
+  // its far corner dragged out: the near corner stays where it is
+  wells = await wellsOnScreen(page);
+  await drag(page, wells[1]!.grips[2]!, { x: wells[1]!.grips[2]!.x + 4 * s, y: wells[1]!.grips[2]!.y + 2 * s });
+  await expect.poll(async () => Math.abs((await sentWells(page))![1]!.w! - 16)).toBeLessThan(1);
+  const r = (await sentWells(page))![1]!;
+  expect(Math.abs(r.h! - 10)).toBeLessThan(1);
+  expect(r.x - r.w! / 2).toBeCloseTo(made.x - 6, 2);
+  expect(r.y - r.h! / 2).toBeCloseTo(made.y - 4, 2);
+
+  // picking: a well, a point of the outline, an empty spot, Escape
+  wells = await wellsOnScreen(page);
+  await page.mouse.click(wells[0]!.at.x, wells[0]!.at.y);
+  expect(await selectedWell(page)).toBe('0');
+  const pts = await outlinePoints(page);
+  await page.mouse.click(pts[2]!.x, pts[2]!.y);
+  expect(await selectedWell(page)).toBe('');
+  await expect(page.locator('#outlineRemove')).toBeEnabled();
+  await page.mouse.click(wells[0]!.at.x, wells[0]!.at.y);
+  expect(await selectedWell(page)).toBe('0');
+  await expect(page.locator('#outlineRemove')).toBeDisabled();
+  const spot = await emptySpot(page);
+  await page.mouse.click(spot.x, spot.y);
+  expect(await selectedWell(page)).toBe('');
+  await page.mouse.click(wells[1]!.at.x, wells[1]!.at.y);
+  expect(await selectedWell(page)).toBe('1');
+  await page.keyboard.press('Escape');
+  expect(await selectedWell(page)).toBe('');
+  // none of that picking changed anything
+  expect((await sentWells(page))![1]).toEqual(r);
+
+  // undo takes back the rectangle's resize, the rectangle, the circle's resize, its move, and the circle
+  await undo(page);
+  await expect.poll(async () => (await sentWells(page))?.[1]?.w).toBe(12);
+  await undo(page);
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  expect((await wellsOnScreen(page)).length).toBe(1);
+  await undo(page);
+  await expect.poll(async () => (await sentWells(page))![0]!.d).toBe(10);
+  await undo(page);
+  await expect.poll(async () => (await sentWells(page))![0]!.x).toBe(made.x);
+  await undo(page);
+  await expect.poll(async () => (await sentWells(page)) ?? null).toBeNull();
+  expect(await wellsOnScreen(page)).toEqual([]);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  expect((await sentWells(page))![0]).toEqual(made);
+
+  // a double-click on a well leaves a zoomed view as it is (on an empty spot it fits the view)
+  await page.locator('#outlineZoomIn').click();
+  await page.locator('#outlineZoomIn').click();
+  expect(await zoomOf(page)).toBe(2);
+  wells = await wellsOnScreen(page);
+  await page.mouse.dblclick(wells[0]!.at.x, wells[0]!.at.y);
+  expect(await zoomOf(page)).toBe(2);
+  expect(await selectedWell(page)).toBe('0');
+  // a well is added at the middle of the view: Tab brings point 1 there, and the new well lands on it
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#outlineStatus')).toHaveText(/^Point 1 of/);
+  const first = (await outlinePoints(page))[0]!;
+  await page.locator('#outlineAddRect').click();
+  await expect.poll(async () => (await wellsOnScreen(page)).length).toBe(2);
+  const added = (await wellsOnScreen(page))[1]!;
+  expect(Math.hypot(added.at.x - first.x, added.at.y - first.y)).toBeLessThan(1.5);
+  await page.screenshot({ path: test.info().outputPath('outline-wells.png') });
+  expect(errors).toEqual([]);
+});
+
+test('outline: a well drag held while the part changes does not land on the next part', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await openKit(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await expect(page.locator('#outlineParts [aria-selected=true]')).toHaveText('Part 1');
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await sentWells(page, 0))?.length).toBe(1);
+  const before = (await sentWells(page, 0))![0]!;
+  const [well] = await wellsOnScreen(page);
+  // the well is held and dragged, and the part changes under the held pointer (from the keyboard)
+  await page.mouse.move(well!.at.x, well!.at.y);
+  await page.mouse.down();
+  await page.mouse.move(well!.at.x + 20, well!.at.y + 10, { steps: 4 });
+  await page.locator('#outlineParts [aria-selected=true]').evaluate((el: HTMLElement) => el.focus());
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#outlineParts [aria-selected=true]')).toHaveText('Part 2');
+  await expect.poll(() => wellsOnScreen(page)).toEqual([]);
+  await page.mouse.move(well!.at.x + 50, well!.at.y + 30, { steps: 4 });
+  await page.mouse.up();
+  await page.mouse.move(well!.at.x + 60, well!.at.y + 30);
+  // part 2 has no well, and part 1's is where it was before the drag
+  await page.waitForTimeout(400);
+  expect(await wellsOnScreen(page)).toEqual([]);
+  expect((await sentWells(page, 1)) ?? null).toBeNull();
+  expect((await sentWells(page, 0))![0]).toEqual(before);
+  await page.locator('#outlineParts [role=option]').first().click();
+  await expect.poll(async () => (await wellsOnScreen(page)).length).toBe(1);
+  const again = (await wellsOnScreen(page))[0]!;
+  expect(Math.hypot(again.at.x - well!.at.x, again.at.y - well!.at.y)).toBeLessThan(1);
+  expect(errors).toEqual([]);
+});

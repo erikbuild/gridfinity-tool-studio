@@ -6,8 +6,11 @@
 // the outline is a mirrored pair about the part's axis (path/mirror.ts): either side can be edited and the other
 // follows; the two points on the axis slide along it. The wheel zooms about the cursor and the zoom buttons zoom in
 // steps (zoom.ts); the percentage, or a double-click on an empty spot, fits the part to the pane again. A drag on an
-// empty spot pans a zoomed view, and a click there deselects.
-import type { Ring, Vec2 } from './geometry/pocket';
+// empty spot pans a zoomed view, and a click there deselects. The part's wells (geometry/well.ts), the deeper spots
+// in its pocket's floor, are drawn over the photo: one is added with the buttons, picked with a click, moved by
+// its body and resized by the grips it shows while it is picked.
+import { bounds, type Ring, type Vec2 } from './geometry/pocket';
+import { cleanWells, hitWell, MAX_WELLS, moveWell, newWell, resizeWell, wellGrips, wellRing, type Well } from './geometry/well';
 import type { Placement } from './kit';
 import { flatten, flattenCubic, insertAnchor, nearest, nearestOnCubic, segment, straightenSegment, type BezierPath } from './path/bezier';
 import { bendSegment, deleteAnchor, isValid, moveAnchor, moveHandle, refit, roundCorner, toggleKind } from './path/edit';
@@ -34,12 +37,16 @@ export interface OutlineKit {
   label: string;
   sheetImage: string;
   sheetBox: [number, number, number, number];
+  /** The deepest pocket the bin allows (mm). */
+  maxDepth: number;
 }
 
 export interface OutlineHooks {
   /** A committed edit: the part's new outline (and whether it is a mirrored pair), or undefined to go back to
    * the traced one. */
   change(path: BezierPath | undefined, said: string, mirrored?: boolean): void;
+  /** A committed change to the part's wells. */
+  wells(wells: Well[], said: string): void;
   undo(redo: boolean): void;
 }
 
@@ -63,8 +70,24 @@ interface Pan {
   moved: boolean;
 }
 
+/** A press on a well: dragged by its body it moves, by one of its grips (`grip` its index) it is resized. */
+interface WellDrag {
+  pointer: number;
+  i: number;
+  grip: number | null;
+  /** The wells and the pointer (part mm) when it went down. */
+  start: Well[];
+  from: Vec2;
+  moved: boolean;
+}
+
 /** Screen = s * part + o (canvas px). */
 interface Xf { s: number; ox: number; oy: number; dpr: number }
+
+/** A number of millimetres without trailing zeros: 2.5, 10, 3.25. */
+const trim = (v: number) => String(+v.toFixed(2));
+/** A well's size in words. */
+const sizeOf = (w: Well) => (w.kind === 'circle' ? `${trim(w.d)} mm across` : `${trim(w.w)} × ${trim(w.h)} mm`);
 
 export class OutlineView {
   private readonly ctx: CanvasRenderingContext2D;
@@ -89,12 +112,18 @@ export class OutlineView {
   private warnedFor = '';
   private half: BezierPath | null = null;
   private halfTrace: Ring | null = null;
+  /** The part's wells as shown (a drag's own while it lasts), and the one picked. A picked well and a picked
+   * point or stretch of outline exclude each other. */
+  private wells: Well[] = [];
+  private well: number | null = null;
+  private wellDrag: WellDrag | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly ui: {
     detail: HTMLInputElement; detailValue: HTMLElement; count: HTMLElement; status: HTMLElement;
     kind: HTMLButtonElement; straighten: HTMLButtonElement; remove: HTMLButtonElement; reset: HTMLButtonElement;
     round: HTMLButtonElement; radius: HTMLInputElement;
     zoomOut: HTMLButtonElement; zoomFit: HTMLButtonElement; zoomIn: HTMLButtonElement;
+    addCircle: HTMLButtonElement; addRect: HTMLButtonElement;
     /** The controls over the top of the pane, which wrap onto more rows when it is narrow. */
     controls: HTMLElement;
   }, private readonly hooks: OutlineHooks) {
@@ -110,6 +139,8 @@ export class OutlineView {
     ui.zoomOut.addEventListener('click', () => this.zoomTo(steppedZoom(this.zoom.k, -1)));
     ui.zoomIn.addEventListener('click', () => this.zoomTo(steppedZoom(this.zoom.k, 1)));
     ui.zoomFit.addEventListener('click', () => this.zoomTo(1));
+    ui.addCircle.addEventListener('click', () => this.addWell('circle'));
+    ui.addRect.addEventListener('click', () => this.addWell('rect'));
     ui.detail.addEventListener('input', () => this.detail(false));
     ui.detail.addEventListener('change', () => this.detail(true));
     ui.kind.addEventListener('click', () => this.toggleSelected());
@@ -130,10 +161,13 @@ export class OutlineView {
     const key = kit ? `${kit.tool}/${kit.part.id}` : '';
     if (key !== (this.kit ? `${this.kit.tool}/${this.kit.part.id}` : '')) {
       this.selected = null;
+      this.well = null;
       this.zoom = FITTED;
       // a pan still held belongs to the part that was shown: it ends here, so it cannot move this one's view
       if (this.pan && this.canvas.hasPointerCapture(this.pan.pointer)) this.canvas.releasePointerCapture(this.pan.pointer);
       this.pan = null;
+      // and so does a well still held, so it cannot land on this part
+      this.dropWellDrag();
     }
     this.kit = kit;
     if (kit && kit.sheetImage !== this.imageUrl) {
@@ -145,10 +179,11 @@ export class OutlineView {
       img.src = kit.sheetImage;
       this.image = img;
     }
-    if (!this.drag) this.load(kit, key);
-    // an undo or redo can leave fewer points than the selection's index
+    if (!this.drag && !this.wellDrag) this.load(kit, key);
+    // an undo or redo can leave fewer points than the selection's index, or fewer wells
     const n = this.path?.anchors.length ?? 0;
     if (this.selected && this.selected.i >= n) this.selected = null;
+    if (this.well !== null && this.well >= this.wells.length) this.well = null;
     this.sync();
     this.draw();
   }
@@ -157,6 +192,7 @@ export class OutlineView {
    * outline or one fitted to the whole trace. */
   private load(kit: OutlineKit | null, key: string): void {
     this.axis = this.half = this.halfTrace = null;
+    this.wells = cleanWells(kit?.placement.wells);
     if (!kit) {
       this.path = null;
       return;
@@ -268,6 +304,7 @@ export class OutlineView {
     this.ui.reset.disabled = !this.kit?.placement.path;
     this.ui.round.disabled = point?.kind !== 'corner';
     this.ui.detail.disabled = !this.kit;
+    this.ui.addCircle.disabled = this.ui.addRect.disabled = !this.kit || !p || this.wells.length >= MAX_WELLS;
   }
 
   // ---- zoom
@@ -280,7 +317,7 @@ export class OutlineView {
   private wheel(e: WheelEvent): void {
     if (!this.path) return;
     e.preventDefault();
-    if (this.drag || this.pan) return;
+    if (this.drag || this.pan || this.wellDrag) return;
     this.zoomTo(this.zoom.k * wheelFactor(e.deltaY, e.deltaMode, e.ctrlKey), this.toPart(e));
   }
 
@@ -297,6 +334,39 @@ export class OutlineView {
     zoomOut.disabled = zoomFit.disabled = !on || k <= 1;
     zoomIn.disabled = !on || k >= MAX_ZOOM;
     if (focused?.disabled) this.canvas.focus({ preventScroll: true });
+  }
+
+  // ---- wells
+  /** Commit `next` as the part's wells. */
+  private commitWells(next: Well[], said: string): void {
+    this.wells = next;
+    this.hooks.wells(next, said);
+    this.say(said);
+    this.sync();
+    this.draw();
+  }
+
+  /** A well of `kind` added at the middle of the view and picked; the canvas takes the focus, so keys act on it. */
+  private addWell(kind: Well['kind']): void {
+    if (!this.kit || !this.path || this.wells.length >= MAX_WELLS) return;
+    const w = newWell(kind, this.zoom.centre, bounds(this.kit.part.pocket), this.wells);
+    this.selected = null;
+    this.well = this.wells.length;
+    this.canvas.focus({ preventScroll: true });
+    this.commitWells([...this.wells, w], `${kind === 'circle' ? 'Circle' : 'Rectangle'} well added: ${sizeOf(w)}, ${trim(w.deeper)} mm deeper.`);
+  }
+
+  /** The well under `at` (part mm), or the picked well's grip there. */
+  private wellAt(at: Vec2): { i: number; grip: number | null } | null {
+    return hitWell(this.wells, at, this.well, (HIT_HANDLE * this.xf.dpr) / this.xf.s);
+  }
+
+  /** Let go of a well still held, without committing where it was dragged to. */
+  private dropWellDrag(): void {
+    const d = this.wellDrag;
+    if (!d) return;
+    this.wellDrag = null;
+    if (this.canvas.hasPointerCapture(d.pointer)) this.canvas.releasePointerCapture(d.pointer);
   }
 
   // ---- edits on the selection (buttons and keys)
@@ -403,14 +473,16 @@ export class OutlineView {
       const j = i === null ? (e.shiftKey ? n - 1 : 0) : i + (e.shiftKey ? -1 : 1);
       if (j < 0 || j >= n) return;
       this.selected = { kind: 'point', i: j };
+      this.well = null;
       // a zoomed view follows the point, so it is never picked out of sight
       if (this.zoom.k > 1) this.zoom = { ...this.zoom, centre: p.anchors[j]!.p };
       this.say(`Point ${j + 1} of ${n}, ${p.anchors[j]!.kind}.`);
       this.sync();
       this.draw();
     } else if (e.key === 'Escape') {
-      if (!this.selected) return;
+      if (!this.selected && this.well === null) return;
       this.selected = null;
+      this.well = null;
       this.sync();
       this.draw();
     } else if (e.key.startsWith('Arrow') && i !== null) {
@@ -479,16 +551,28 @@ export class OutlineView {
   }
 
   private down(e: PointerEvent): void {
-    if (this.drag || this.pan || !e.isPrimary || e.button !== 0 || !this.path) return;
+    if (this.drag || this.pan || this.wellDrag || !e.isPrimary || e.button !== 0 || !this.path) return;
     e.preventDefault();
     this.canvas.focus({ preventScroll: true });
     const at = this.toPart(e);
-    const hit = this.pick(at);
+    // the picked well's grips come before the outline, a well's body after it
+    const well = this.wellAt(at);
+    const hit = well && well.grip !== null ? null : this.pick(at);
+    if (!hit && well) {
+      this.selected = null;
+      this.well = well.i;
+      this.wellDrag = { pointer: e.pointerId, i: well.i, grip: well.grip, start: this.wells, from: at, moved: false };
+      this.canvas.setPointerCapture(e.pointerId);
+      this.sync();
+      this.draw();
+      return;
+    }
     if (!hit) {
       this.pan = { pointer: e.pointerId, from: [e.clientX, e.clientY], start: this.zoom, moved: false };
       this.canvas.setPointerCapture(e.pointerId);
       return;
     }
+    this.well = null;
     if (hit.kind !== 'handle') this.selected = hit.kind === 'line' ? { ...hit } : hit;
     this.drag = { pointer: e.pointerId, pick: hit, start: this.path, startHalf: this.half, from: at, moved: false };
     this.canvas.setPointerCapture(e.pointerId);
@@ -504,6 +588,18 @@ export class OutlineView {
       pan.moved = true;
       const mm = this.xf.dpr / this.xf.s;
       this.zoom = panned(pan.start, [dx * mm, dy * mm]);
+      this.draw();
+      return;
+    }
+    const wd = this.wellDrag;
+    if (wd && e.pointerId === wd.pointer) {
+      const to = this.toPart(e);
+      if (!wd.moved && Math.hypot(to[0] - wd.from[0], to[1] - wd.from[1]) * this.xf.s / this.xf.dpr < 2) return;
+      wd.moved = true;
+      const w = wd.start[wd.i]!;
+      const next = wd.grip === null ? moveWell(w, [w.x + to[0] - wd.from[0], w.y + to[1] - wd.from[1]], bounds(this.kit!.part.pocket))
+        : resizeWell(w, wd.grip, to);
+      this.wells = wd.start.map((q, k) => (k === wd.i ? next : q));
       this.draw();
       return;
     }
@@ -539,9 +635,17 @@ export class OutlineView {
       if (!pan.moved) {
         // a click on an empty spot
         this.selected = null;
+        this.well = null;
         this.sync();
         this.draw();
       }
+      return;
+    }
+    const wd = this.wellDrag;
+    if (wd && e.pointerId === wd.pointer) {
+      this.dropWellDrag();
+      // a press that never moved only picked the well
+      if (wd.moved) this.commitWells(this.wells, wd.grip === null ? `Well ${wd.i + 1} moved.` : `Well ${wd.i + 1}: ${sizeOf(this.wells[wd.i]!)}.`);
       return;
     }
     const d = this.drag;
@@ -576,6 +680,13 @@ export class OutlineView {
       this.draw();
       return;
     }
+    const wd = this.wellDrag;
+    if (wd && e.pointerId === wd.pointer) {
+      this.wellDrag = null;
+      this.wells = wd.start;
+      this.draw();
+      return;
+    }
     const d = this.drag;
     if (!d || e.pointerId !== d.pointer) return;
     this.drag = null;
@@ -590,11 +701,12 @@ export class OutlineView {
     const hit = this.pick(this.toPart(e));
     if (hit?.kind === 'point') {
       this.selected = hit;
+      this.well = null;
       this.toggleSelected();
     } else if (hit?.kind === 'line') {
       const c = segment(this.path, hit.i);
       this.insertAt(hit.i, nearestOnCubic(c, this.toPart(e)).t);
-    } else if (!hit) {
+    } else if (!hit && !this.wellAt(this.toPart(e))) {
       // an empty spot: back to the fitted view
       this.zoomTo(1);
     }
@@ -611,7 +723,8 @@ export class OutlineView {
     ctx.clearRect(0, 0, W, H);
     const kit = this.kit, path = this.path;
     if (!kit || !path) {
-      canvas.dataset.points = '[]';
+      canvas.dataset.points = canvas.dataset.wells = '[]';
+      canvas.dataset.well = '';
       this.syncZoom();
       return;
     }
@@ -621,7 +734,7 @@ export class OutlineView {
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     // the room at the top is the controls' own, with a gap: 96 px for one row of them (and while the pane is hidden)
     const pad = 36 * dpr, bottom = 112 * dpr, top = Math.max(96, this.ui.controls.getBoundingClientRect().bottom - r.top + 16) * dpr;
-    if (!this.drag) {
+    if (!this.drag && !this.wellDrag) {
       const fit = Math.max(1e-6, Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - top - bottom) / (y1 - y0 || 1)));
       // magnified about the zoom's middle, which sits at the middle of that room; at 100% this is the fitted view
       this.zoom = clampZoom(this.zoom, { xmin: x0, ymin: y0, xmax: x1, ymax: y1 });
@@ -686,6 +799,23 @@ export class OutlineView {
       ctx.stroke();
       ctx.setLineDash([]);
     }
+    // the wells: each outlined whole, and filled where it lies in the pocket (the part of it that is cut)
+    const cWell = cs.getPropertyValue('--trace-well').trim() || '#ff9500';
+    this.wells.forEach((w, k) => {
+      const ring = wellRing(w);
+      ctx.save();
+      line(kit.part.pocket);
+      ctx.clip();
+      line(ring);
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = cWell;
+      ctx.fill();
+      ctx.restore();
+      line(ring);
+      ctx.lineWidth = (k === this.well ? 2.5 : 1.5) * dpr;
+      ctx.strokeStyle = cWell;
+      ctx.stroke();
+    });
     // the path, with the selected segment heavier
     line(flatten(path, 0.05 / Math.max(1e-6, s / dpr / 4)).points);
     ctx.lineWidth = 4 * dpr;
@@ -735,12 +865,29 @@ export class OutlineView {
       ctx.strokeStyle = cTool;
       ctx.stroke();
     });
+    // the picked well's grips, over everything else as they are picked before everything else
+    const picked = this.well === null ? undefined : this.wells[this.well];
+    for (const g of picked ? wellGrips(picked) : []) {
+      const [x, y] = this.toScreen(g);
+      const r0 = 3.5 * dpr;
+      ctx.beginPath();
+      ctx.rect(x - r0, y - r0, 2 * r0, 2 * r0);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.lineWidth = 1.5 * dpr;
+      ctx.strokeStyle = cWell;
+      ctx.stroke();
+    }
     canvas.parentElement!.classList.add('ready');
     canvas.dataset.scale = String(s / dpr);
     canvas.dataset.zoom = String(+this.zoom.k.toFixed(3));
     // the points on screen (css px), for tests: written once the transform is known
     canvas.dataset.points = JSON.stringify(path.anchors.map((a) => this.toScreen(a.p).map((v) => +(v / dpr).toFixed(1))));
     canvas.dataset.origin = JSON.stringify([ox / dpr, oy / dpr]);
+    // and the wells' middles and grips, and which well is picked
+    const css = (q: Vec2) => this.toScreen(q).map((v) => +(v / dpr).toFixed(1));
+    canvas.dataset.wells = JSON.stringify(this.wells.map((w) => ({ at: css([w.x, w.y]), grips: wellGrips(w).map(css) })));
+    canvas.dataset.well = this.well === null ? '' : String(this.well);
     canvas.dataset.mirrored = String(!!this.axis);
   }
 }

@@ -255,8 +255,8 @@ $('arrangeBtn').addEventListener('click', () => {
     : `These parts need at least a ${packed.nx}×${packed.ny} bin; the largest is ${MAX_CELLS}×${MAX_CELLS}. Hide a part, or try smaller finger holes.`;
 });
 
-// ---- the Outline pane: the selected part's outline, editable. An edit is the part's `path` in the layout, so
-// it is saved, undone and sent to the worker like any other layout change.
+// ---- the Outline pane: the selected part's outline, editable, and its wells. An edit is the part's `path` (or
+// its `wells`) in the layout, so it is saved, undone and sent to the worker like any other layout change.
 const outlineParts = $('outlineParts');
 const outlineView = new OutlineView($<HTMLCanvasElement>('outlineCanvas'), {
   detail: input('outlineDetail'), detailValue: $('outlineDetailV'), count: $('outlineCount'), status: $('outlineStatus'),
@@ -264,26 +264,32 @@ const outlineView = new OutlineView($<HTMLCanvasElement>('outlineCanvas'), {
   remove: $<HTMLButtonElement>('outlineRemove'), reset: $<HTMLButtonElement>('outlineReset'),
   round: $<HTMLButtonElement>('outlineRound'), radius: input('outlineRadius'),
   zoomOut: $<HTMLButtonElement>('outlineZoomOut'), zoomFit: $<HTMLButtonElement>('outlineZoomFit'),
-  zoomIn: $<HTMLButtonElement>('outlineZoomIn'), controls: $('outlineTop'),
+  zoomIn: $<HTMLButtonElement>('outlineZoomIn'), addCircle: $<HTMLButtonElement>('outlineAddCircle'),
+  addRect: $<HTMLButtonElement>('outlineAddRect'), controls: $('outlineTop'),
 }, {
   change(path, _said, mirrored) {
-    const l = currentLayout();
-    const id = outlinePart();
-    if (!l || !id) return;
-    const next = {
-      ...l,
-      placements: l.placements.map((pl) => {
-        if (pl.part !== id) return pl;
-        const { path: _old, pathSym: _sym, ...rest } = pl;
-        return path ? { ...rest, path, ...(mirrored ? { pathSym: true } : {}) } : rest;
-      }),
-    };
-    layoutView.apply(next, l);
+    editOutlinePart((pl) => {
+      const { path: _old, pathSym: _sym, ...rest } = pl;
+      return path ? { ...rest, path, ...(mirrored ? { pathSym: true } : {}) } : rest;
+    });
+  },
+  wells(wells) {
+    editOutlinePart((pl) => {
+      const { wells: _old, ...rest } = pl;
+      return wells.length ? { ...rest, wells } : rest;
+    });
   },
   undo(redo) {
     layoutView.history(redo);
   },
 });
+/** Commit a change to the placement of the part the Outline pane edits, as one undo step. */
+function editOutlinePart(fn: (pl: Placement) => Placement): void {
+  const l = currentLayout();
+  const id = outlinePart();
+  if (!l || !id) return;
+  layoutView.apply({ ...l, placements: l.placements.map((pl) => (pl.part === id ? fn(pl) : pl)) }, l);
+}
 /** The part the Outline pane edits: the selected one, else the first visible one. */
 function outlinePart(): string | null {
   const l = currentLayout();
@@ -310,6 +316,7 @@ function syncOutline(): void {
   }));
   outlineView.show(r && part && pl && id ? {
     tool: toolMenu.value, part, placement: pl, label: `Part ${num(id)}`, sheetImage: r.sheetImage, sheetBox: r.sheetBox,
+    maxDepth: r.maxDepth,
   } : null);
 }
 outlineParts.addEventListener('click', (e) => {

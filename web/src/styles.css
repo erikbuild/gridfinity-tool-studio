@@ -21,7 +21,7 @@
   --focus-ring:rgba(0,103,244,.50); --selection:#B3D7FF;
 
   --destructive:var(--text-red); --warning:var(--text-orange); --success:var(--text-green);
-  --trace-tool:var(--accent); --trace-pocket:var(--red); --trace-axis:var(--green); --trace-slot:var(--orange);
+  --trace-tool:var(--accent); --trace-pocket:var(--red); --trace-axis:var(--green); --trace-slot:var(--orange); --trace-well:var(--orange);
 
 
   --glass-lg-bg:rgba(246,246,248,.72);
@@ -311,10 +311,13 @@ section.view.outline{background:var(--bg-canvas)}
 #outlineCanvas:focus-visible{box-shadow:inset 0 0 0 3px var(--focus-ring, rgba(10,132,255,.5))}
 .outline-top{position:absolute;top:52px;left:8px;right:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;z-index:5;pointer-events:none}
 .outline-top > *{pointer-events:auto}
-.outline-detail,.outline-count,.outline-zoom{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:var(--r-capsule);
+.outline-detail,.outline-count,.outline-zoom,.outline-wells{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:var(--r-capsule);
   background:var(--bg-field);box-shadow:var(--shadow-pill);font:var(--t-subhead);color:var(--label-2);white-space:nowrap}
 .outline-zoom{padding:0 2px;gap:0}
 .outline-zoom .btn.mini{margin-left:0}
+.outline-wells{padding:0 2px 0 12px;gap:2px}
+.outline-wells .btn.mini{margin-left:0}
+.outline-wells > span{margin-right:6px}
 #outlineZoomFit{min-width:52px}
 .outline-detail input{width:120px}
 .outline-count:empty{display:none}
