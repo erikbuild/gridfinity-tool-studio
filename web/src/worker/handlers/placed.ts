@@ -2,7 +2,8 @@
 // turned and moved into the bin by its placement. Shared by the outline and build handlers.
 import type { ManifoldToplevel } from 'manifold-3d';
 import type { PocketCut } from '../../geometry/bin';
-import { bounds, footprint, makePocket, type Ring, type Vec2 } from '../../geometry/pocket';
+import { LIP_INSET, MIN_WALL } from '../../geometry/constants';
+import { binSize, bounds, footprint, makePocket, ringsInside, type Ring, type Vec2 } from '../../geometry/pocket';
 import { wellInPocket } from '../../geometry/well';
 import { placeRing, resolveLayout, type Layout, type Part, type Placement } from '../../kit';
 import { clamp, MAX_CELLS, type Params } from '../../params';
@@ -87,11 +88,18 @@ export function binLayout(kit: PlacedKit, p: Params): BinLayout {
   return { nx, ny, locked: false, pockets: placed.map((P) => moved(P, shift)), shift };
 }
 
-/** The visible parts' wells as cuts where they lie in the bin (`shift` as binLayout gives it): of each well
- * the pieces inside its part's pocket, cut from that pocket's floor down by the well's own `deeper`. */
-export function wellCuts(m: ManifoldToplevel, kit: PlacedKit, shift: Vec2): PocketCut[] {
+/** A well's cut stays this far inside the bin's outer wall (mm), as a pocket's opening does: the lip's inset and
+ * the least wall. */
+const WELL_WALL = LIP_INSET + MIN_WALL;
+
+/** The visible parts' wells as cuts where they lie in `bin`: of each well the pieces inside its part's pocket
+ * and inside the bin's walls (a pocket can stick out of a locked bin), cut from that pocket's floor down by the
+ * well's own `deeper`. */
+export function wellCuts(m: ManifoldToplevel, kit: PlacedKit, { nx, ny, shift }: Pick<BinLayout, 'nx' | 'ny' | 'shift'>): PocketCut[] {
+  const hx = binSize(nx) / 2 - WELL_WALL, hy = binSize(ny) / 2 - WELL_WALL;
+  const interior: Ring = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]];
   return kit.visible.flatMap(({ placement: pl, pocket }) => (pl.wells ?? []).flatMap((w) =>
-    wellInPocket(m, w, pocket).map((ring): PocketCut => ({
-      ring: moved(placeRing(ring, pl), shift), depth: pl.depth + w.deeper, below: pl.depth,
-    }))));
+    wellInPocket(m, w, pocket)
+      .flatMap((ring) => ringsInside(m, moved(placeRing(ring, pl), shift), interior))
+      .map((ring): PocketCut => ({ ring, depth: pl.depth + w.deeper, below: pl.depth }))));
 }

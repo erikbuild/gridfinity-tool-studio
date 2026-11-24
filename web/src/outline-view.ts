@@ -90,9 +90,12 @@ interface Xf { s: number; ox: number; oy: number; dpr: number }
 
 /** A number of millimetres without trailing zeros: 2.5, 10, 3.25. */
 const trim = (v: number) => String(+v.toFixed(2));
-/** A well's size in words, and the well itself. */
+/** A well's size in words. */
 const sizeOf = (w: Well) => (w.kind === 'circle' ? `${trim(w.d)} mm across` : `${trim(w.w)} × ${trim(w.h)} mm`);
-const describe = (w: Well) => `${w.kind === 'circle' ? 'circle' : 'rectangle'}, ${sizeOf(w)}, ${trim(w.deeper)} mm deeper`;
+/** A well in words: its shape, size and depth. */
+const describe =(w: Well) => `${w.kind === 'circle' ? 'circle' : 'rectangle'}, ${sizeOf(w)}, ${trim(w.deeper)} mm deeper`;
+/** Whether two wells are the same shape, size, place and depth. */
+const sameWell = (a: Well, b: Well) => JSON.stringify(a) === JSON.stringify(b);
 /** A number field's value; an empty field is not a number. */
 const typed = (el: HTMLInputElement) => (el.value.trim() === '' ? NaN : +el.value);
 
@@ -135,7 +138,9 @@ export class OutlineView {
     pointTools: HTMLElement; wellTools: HTMLElement;
     /** The picked well's diameter or width (with its "Ø"), the "×" and length a rectangle adds, and its depth. */
     wellSize: HTMLInputElement; wellSizeLabel: HTMLElement; wellBy: HTMLElement; wellSize2: HTMLInputElement;
-    wellDeeper: HTMLInputElement; wellRemove: HTMLButtonElement; wellNote: HTMLElement;
+    wellDeeper: HTMLInputElement; wellRemove: HTMLButtonElement;
+    /** In the top row: how much of the picked well's depth fits, when not all of it does. */
+    wellNote: HTMLElement;
     /** The controls over the top of the pane, which wrap onto more rows when it is narrow. */
     controls: HTMLElement;
   }, private readonly hooks: OutlineHooks) {
@@ -324,16 +329,17 @@ export class OutlineView {
     this.syncWell(false);
   }
 
-  /** The bar's tools: the picked well's size and depth, or the outline's when none is picked. A field being typed
-   * in keeps what is typed unless `force`. A control that goes out of sight while it has the focus hands the focus
-   * to the canvas. */
+  /** The bar's tools: the picked well's size and depth, or the outline's when none is picked, and the note on
+   * that depth. A field being typed in keeps what is typed unless `force`. A control that goes out of sight while
+   * it has the focus hands the focus to the canvas. */
   private syncWell(force: boolean): void {
-    const { pointTools, wellTools, wellSize, wellSizeLabel, wellBy, wellSize2, wellDeeper, wellNote } = this.ui;
+    const { pointTools, wellTools, wellSize, wellSizeLabel, wellBy, wellSize2, wellDeeper } = this.ui;
     const w = this.kit && this.well !== null ? this.wells[this.well] : undefined;
     const focused = [pointTools, wellTools].find((el) => el.contains(document.activeElement));
     pointTools.hidden = !!w;
     wellTools.hidden = !w;
     if (focused?.hidden) this.canvas.focus({ preventScroll: true });
+    this.syncNote();
     if (!w) return;
     const show = (el: HTMLInputElement, v: number) => {
       if (force || el !== document.activeElement) el.value = trim(v);
@@ -345,7 +351,14 @@ export class OutlineView {
     show(wellSize, round ? w.d : w.w);
     if (!round) show(wellSize2, w.h);
     show(wellDeeper, w.deeper);
-    const fit = this.wellFit(w);
+  }
+
+  /** The note in the top row: how much of the picked well's depth fits, when the bin has no room for all of it. */
+  private syncNote(): void {
+    const w = this.kit && this.well !== null ? this.wells[this.well] : undefined;
+    const fit = w ? this.wellFit(w) : null;
+    const { wellNote } = this.ui;
+    wellNote.hidden = !fit;
     wellNote.textContent = fit?.short ?? '';
     wellNote.title = fit?.full ?? '';
   }
@@ -414,6 +427,8 @@ export class OutlineView {
     const w = i === null ? undefined : this.wells[i];
     if (i === null || !w || !this.kit) return;
     const next = edit(w);
+    // an edit that leaves the well as it was is no step to undo
+    if (sameWell(next, w)) return;
     this.commitWells(this.wells.map((q, k) => (k === i ? next : q)), said(next, i));
   }
 
@@ -543,6 +558,11 @@ export class OutlineView {
   private key(e: KeyboardEvent): void {
     const p = this.path;
     if (!p) return;
+    // while a well is held, keys wait: one that changed the wells would leave the drag holding a well that is gone
+    if (this.wellDrag) {
+      e.preventDefault();
+      return;
+    }
     const mod = e.metaKey || e.ctrlKey;
     const n = p.anchors.length;
     const i = this.pointIndex();
@@ -735,8 +755,9 @@ export class OutlineView {
     const wd = this.wellDrag;
     if (wd && e.pointerId === wd.pointer) {
       this.dropWellDrag();
-      // a press that never moved only picked the well
-      if (wd.moved) this.commitWells(this.wells, wd.grip === null ? `Well ${wd.i + 1} moved.` : `Well ${wd.i + 1}: ${sizeOf(this.wells[wd.i]!)}.`);
+      // a press that never moved only picked the well, and a drag back to where it began changed nothing
+      const now = this.wells[wd.i]!;
+      if (wd.moved && !sameWell(now, wd.start[wd.i]!)) this.commitWells(this.wells, wd.grip === null ? `Well ${wd.i + 1} moved.` : `Well ${wd.i + 1}: ${sizeOf(now)}.`);
       return;
     }
     const d = this.drag;
@@ -789,15 +810,20 @@ export class OutlineView {
 
   private double(e: MouseEvent): void {
     if (!this.path) return;
-    const hit = this.pick(this.toPart(e));
+    const at = this.toPart(e);
+    // as for a press, the picked well's grips come before the outline, and a well's body after it
+    const well = this.wellAt(at);
+    if (well && well.grip !== null) return;
+    const hit = this.pick(at);
     if (hit?.kind === 'point') {
       this.selected = hit;
       this.well = null;
       this.toggleSelected();
     } else if (hit?.kind === 'line') {
       const c = segment(this.path, hit.i);
-      this.insertAt(hit.i, nearestOnCubic(c, this.toPart(e)).t);
-    } else if (!hit && !this.wellAt(this.toPart(e))) {
+      this.well = null;
+      this.insertAt(hit.i, nearestOnCubic(c, at).t);
+    } else if (!hit && !well) {
       // an empty spot: back to the fitted view
       this.zoomTo(1);
     }

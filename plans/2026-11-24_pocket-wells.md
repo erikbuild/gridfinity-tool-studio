@@ -45,7 +45,7 @@
 4. **+ Circle** and **+ Rectangle** sit in the pane's top row. With a well selected, its size, depth and **Delete well** take the place of the point buttons in the bottom bar, so nothing in the pane shifts when a well is picked.
 5. Limits: size 2 to 200 mm, 0.5 to 30 mm deeper, at most 12 wells per part. A new circle is 10 mm across, a new rectangle 12 × 8 mm, both 2 mm deeper, placed at the middle of the view.
 6. The bin's floor limits a well as it limits a pocket: it is cut as deep as fits, and the bar says how much fits. At the default 3U with a 10 mm pocket only 1.05 mm fits.
-7. A well's floor gets the **Bottom round** setting. Its top edge stays sharp.
+7. ~~A well's floor gets the **Bottom round** setting.~~ Changed after review: a well keeps its full size down to a flat floor. Its top edge stays sharp.
 8. Keyboard: Tab goes on from the last point through the wells, arrows nudge a well 0.1 mm (Shift 1 mm), D or Delete removes it, Escape deselects.
 9. A well's centre stays inside the pocket's bounding box when it is moved, so it cannot be lost off the part.
 10. Tests are unit (well math, placement cleaning, the bin cut), handler-level with the real geometry kernel (the integration layer) and end-to-end in Chrome.
@@ -391,3 +391,21 @@ git commit -m "feat(web): size, deepen, nudge and delete the selected well"
 | The note reads "Only 1.05 mm fits. Raise Height or lower Depth." | The note reads "Only 1.05 mm fits" (or "No room under this pocket"); the full sentence is its tooltip, and the status says it when the depth is set | The bar is 450 to 570 px wide in common windows |
 | A **Delete well** button | It reads **Delete**, with the accessible name "Delete well" | The longer label pushed the note out of a 1200 px window's pane |
 | Eight new bin tests fail first | Three failed first; five passed already | A well inside a pocket was already cut right by "the deeper pocket wins". The three pin what `below` changes: the pocket's top is never opened, a shallow well keeps its full opening, and a 0.02 mm well is not cut |
+
+## Changes after the Codex review
+
+Codex (`gpt-6.2-sol`, high effort, Erik's review kit) read the diff from `wip/outline-zoom` and reported eleven findings. Each fix has a test that failed first.
+
+| Finding | Decision | What changed |
+|---|---|---|
+| P1: an edit made while the next tool's outline is on its way is saved under the wrong tool | Fixed | `main.ts` drops an Outline edit unless the pane shows the current tool and part. This also closes the same hole for point edits, which predated wells |
+| P2: the bottom round's layers cut under an island that a ring of wells encloses | Fixed | Wells have no round-over layers (see the next row) |
+| P2: the bottom round makes a narrow well too shallow | Fixed, by a design change | A well keeps its full size down to a flat floor, whatever Bottom round is. Call 7 above is withdrawn |
+| P2: a well deepens the cut where its pocket already sticks out of a locked bin | Fixed | `wellCuts` also clips each well to the bin's interior, 4.4 mm inside the outer wall |
+| P2: a well under a 0 mm pocket opens the bin's flat top | Not fixed | A well is cut below the part's stored pocket depth, and 0 mm is a depth. The odd case comes from the Depth slider showing more than a placement's stored 0 mm at 1U, which predates wells |
+| P2: Delete or undo while a well is held throws on release | Fixed | Keys wait while a well is held |
+| P2: a small picked well cannot be dragged by its body | Fixed | A grip reaches no further than halfway to its well's middle |
+| P2: a double-click on a picked well's grip adds an outline point | Fixed | A double-click follows the press's order: grips first |
+| P2: the depth note is clipped in a narrow pane | Fixed | The note is a pill in the top row, which wraps |
+| P3: an edit that changes nothing adds an undo step | Fixed | Such an edit is not committed |
+| P3: a well added at the corner of the pocket's box lands on the one before | Fixed | `newWell` steps inward where the box's edge is in the way |

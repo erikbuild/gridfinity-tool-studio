@@ -82,8 +82,9 @@ belongs to its part: it turns and moves with it in the layout, is saved with it,
 
 Only the part of a well inside the pocket is cut (that part is tinted), so a well never changes the bin's size or
 its outside. The bin's floor limits a well as it limits a pocket: when the bin has no room for all of its depth,
-the bar says how much fits, and raising **Height** or lowering **Depth** makes room. A well's floor gets the
-**Bottom round** setting. Keys, with the outline focused: Tab goes on from the last point through the wells, arrows
+a note in the top row says how much fits, and raising **Height** or lowering **Depth** makes room. A well keeps its
+full size down to a flat floor, whatever **Bottom round** is set to, so what you measured fits. Keys, with the
+outline focused: Tab goes on from the last point through the wells, arrows
 nudge the picked well (Shift for 1 mm), **D** or Delete removes it. A part can have up to 12 wells. They show in
 the 3D preview and the STL, not in the Layout or Trace panes or the SVG and DXF exports.
 

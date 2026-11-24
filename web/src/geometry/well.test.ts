@@ -189,6 +189,16 @@ describe('newWell', () => {
   it('stays inside the box', () => {
     expect(newWell('circle', [500, -500], BOX, [])).toMatchObject({ x: 60, y: -100 });
   });
+
+  it('steps inward at the box\'s corner, where a step right and down would land on the same spot', () => {
+    const corner: [number, number] = [BOX.xmax, BOX.ymax];
+    const first = newWell('circle', corner, BOX, []);
+    const second = newWell('circle', corner, BOX, [first]);
+    const third = newWell('rect', corner, BOX, [first, second]);
+    expect([first.x, first.y]).toEqual([60, 100]);
+    expect([second.x, second.y]).toEqual([57, 97]);
+    expect([third.x, third.y]).toEqual([54, 94]);
+  });
 });
 
 describe('hitWell', () => {
@@ -209,6 +219,19 @@ describe('hitWell', () => {
     const small = [rect({ w: 2, h: 2 })];
     expect(hitWell(small, [0.9, 0.9], 0, 3)).toEqual({ i: 0, grip: 2 });
     expect(hitWell(small, [-0.9, 0.9], 0, 3)).toEqual({ i: 0, grip: 3 });
+  });
+
+  it('leaves the middle of a small picked well to its body, so it can still be dragged', () => {
+    // 6 mm across with 4 mm of reach: all of it is within reach of a grip
+    const small = [circle({ d: 6 })];
+    expect(hitWell(small, [0, 0], 0, 4)).toEqual({ i: 0, grip: null });
+    expect(hitWell(small, [1.4, 0], 0, 4)).toEqual({ i: 0, grip: null });
+    expect(hitWell(small, [2.2, 0], 0, 4)).toEqual({ i: 0, grip: 0 });
+    expect(hitWell(small, [3, 0], 0, 4)).toEqual({ i: 0, grip: 0 });
+    expect(hitWell(small, [4, 0], 0, 4)).toEqual({ i: 0, grip: 0 });
+    const box = [rect({ w: 4, h: 4 })];
+    expect(hitWell(box, [0.5, 0.5], 0, 4)).toEqual({ i: 0, grip: null });
+    expect(hitWell(box, [1.8, 1.8], 0, 4)).toEqual({ i: 0, grip: 2 });
   });
 
   it('is null where there is no well, and for a selection that is not in the list', () => {

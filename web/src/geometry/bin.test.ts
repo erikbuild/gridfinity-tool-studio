@@ -248,19 +248,30 @@ describe('pockets at their own depths', () => {
       expect(areas[3]).toBeCloseTo(100, 0);
     });
 
-    it('rounds a well\'s floor into its walls with the bottom round', () => {
+    it('keeps a well\'s floor flat and its full size down to it, whatever the bottom round', () => {
       const round = { ...p, bfillet: 2 };
       const cuts = [well(rect(-5, -5, 10, 10))];
       sound(cuts, round);
-      const { volume } = taken(cuts, [], round);
-      expect(volume).toBeLessThan(300);
-      expect(volume).toBeGreaterThan(200);
+      // just under the pocket's floor, and just above the well's own
+      const { areas, volume } = taken(cuts, [10.1, 12.9], round);
+      expect(areas[0]).toBeCloseTo(100, 0);
+      expect(areas[1]).toBeCloseTo(100, 0);
+      // (a rounded pocket's own floor lies 0.01 mm low, where its lowest round-over layer overlaps it)
+      expect(Math.abs(volume - 300)).toBeLessThan(1.5);
+      // a 2 mm well 6 mm deeper under a 4 mm bottom round still reaches its floor
+      expect(taken([well(rect(-1, -1, 2, 2), 16)], [15.9], { ...p, bfillet: 4 }).areas[0]).toBeCloseTo(4, 1);
+      // and a well along the pocket's wall cuts through the pocket's own bottom round as one sound solid
+      sound([well(rect(10, -5, 10, 10))], round);
+      expect(taken([well(rect(10, -5, 10, 10))], [11.5], round).areas[0]).toBeCloseTo(100, 0);
     });
 
-    it('opens a shallow well to its full size at the pocket\'s floor, however large the bottom round', () => {
-      // 1 mm deep with a 2 mm bottom round: the round is cut down to what the well's own height allows
-      const { areas } = taken([well(rect(-5, -5, 10, 10), 11)], [10.1], { ...p, bfillet: 2 });
-      expect(areas[0]).toBeCloseTo(100, 0);
+    it('leaves what a ring of wells encloses standing on the floor', () => {
+      // four wells around a 6 × 6 mm island
+      const loop = [well(rect(-9, -9, 18, 6)), well(rect(-9, 3, 18, 6)), well(rect(-9, -9, 6, 18)), well(rect(3, -9, 6, 18))];
+      for (const q of [p, { ...p, bfillet: 1 }]) {
+        sound(loop, q);
+        expect(taken(loop, [12.9], q).areas[0]).toBeCloseTo(18 * 18 - 36, 0);
+      }
     });
 
     it('cuts nothing when the well has no room under the pocket', () => {

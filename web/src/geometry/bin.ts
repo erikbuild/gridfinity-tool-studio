@@ -89,8 +89,8 @@ class Scope {
 export interface PocketCut {
   ring: Ring;
   depth: number;
-  /** Set for a well in the floor of a pocket this deep (mm): the cut has no top round-over and only removes
-   * what lies below that floor. */
+  /** Set for a well in the floor of a pocket this deep (mm): the cut has no round-overs, so it keeps its full
+   * size down to a flat floor, and it only removes what lies below the pocket's floor. */
   below?: number;
 }
 
@@ -187,15 +187,15 @@ export function genbinManifold(
       return f - Math.sqrt(Math.max(0, f * f - (f - d) ** 2));
     };
     const cutters: Manifold[] = [];
-    /** The bottom round of a cut `height` mm tall: the setting, less where the cut is too shallow for it. */
+    /** The bottom round of a pocket `height` mm deep: the setting, less where the pocket is too shallow for it. */
     const bottomRound = (height: number) => Math.max(0, Math.min(p.bfillet, height - 0.5));
     /** Cutters for the pockets `rings` with their floor at `floorTop`, one per pocket: a slab down to the floor
-     * and its round-over layers. With `ceiling`, they are wells in a pocket whose floor is there: no top
-     * round-over, and a slab that only reaches up into that pocket's own cut. */
+     * and its round-over layers. With `ceiling`, they are wells in a pocket whose floor is there: no round-overs,
+     * and a slab that only reaches up into that pocket's own cut. */
     const pocketCutters = (rings: Ring[], floorTop: number, ceiling?: number): void => {
       const open = ceiling === undefined;
       const ft = open ? Math.max(0, Math.min(p.fillet, recessZ - floorTop - 0.5)) : 0; // top: convex, flares out
-      const fb = bottomRound((open ? recessZ : ceiling) - floorTop); // bottom: concave, insets in
+      const fb = open ? bottomRound(recessZ - floorTop) : 0; // bottom: concave, insets in
       // a well's slab ends just inside the pocket's, above that pocket's bottom round
       const slabTop = open ? top + 1 : ceiling + bottomRound(recessZ - ceiling) + 0.01;
       for (const pk of s.keep(new CrossSection(rings, 'Positive')).decompose()) {

@@ -1593,6 +1593,11 @@ test('outline: a selected well is sized and deepened by its fields, and by keys'
   await expect(page.locator('#outlineWellSize')).toHaveValue('200');
   await fillField(page, 'outlineWellSize', '');
   await expect(page.locator('#outlineWellSize')).toHaveValue('200');
+  // nothing changed, so nothing was added to undo: one undo takes back the 200
+  await undo(page);
+  await expect.poll(async () => (await sentWells(page))![0]!.d).toBe(8);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(async () => (await sentWells(page))![0]!.d).toBe(200);
   await fillField(page, 'outlineWellSize', '8');
   await expect.poll(async () => (await sentWells(page))![0]!.d).toBe(8);
 
@@ -1771,5 +1776,162 @@ test('a kit part keeps its wells through a reload', async ({ page }) => {
   await expect.poll(async () => (await wellsOnScreen(page)).length).toBe(1);
   await expect.poll(async () => (await sentWells(page, 0))?.[0]).toEqual(saved);
   expect((await sentWells(page, 1)) ?? null).toBeNull();
+  expect(errors).toEqual([]);
+});
+
+test('an Outline edit made before the next tool\'s outline arrives changes neither tool', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  // outline and build requests can be held back, as a slow worker would hold them
+  await page.addInitScript(() => {
+    const w = window as unknown as { hold: boolean; held: (() => void)[] };
+    w.hold = false;
+    w.held = [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, msg: { kind?: string }, ...rest: never[]) {
+      const send = () => (post as (...a: unknown[]) => void).call(this, msg, ...rest);
+      if (w.hold && (msg?.kind === 'outline' || msg?.kind === 'build')) w.held.push(send);
+      else send();
+    };
+  });
+  await open(page);
+  // a tool opens in the Trace pane, so the Outline pane is picked again after each change of tool
+  const showOutline = async () => {
+    await page.locator('#tabOutline').click();
+    await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  };
+  const count = () => page.locator('#outlineCount').textContent();
+  // the pliers get a rectangle, the stud finder a circle
+  await showOutline();
+  const pliers = await count();
+  await page.locator('#outlineAddRect').click();
+  await expect.poll(async () => (await sentWells(page))?.map((w) => w.kind)).toEqual(['rect']);
+  await page.locator('#tool').selectOption('studfinder');
+  await expect(page.locator('#tracePane')).toBeVisible();
+  await showOutline();
+  const finder = await count();
+  expect(finder).not.toBe(pliers);
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await sentWells(page))?.map((w) => w.kind)).toEqual(['circle']);
+  await expect(page.locator('#exp')).toHaveText(/Export STL/, { timeout: 60_000 });
+
+  // back to the pliers, whose outline is slow to come: the pane still shows the stud finder, and gets an edit
+  await page.evaluate(() => { (window as unknown as { hold: boolean }).hold = true; });
+  await page.locator('#tool').selectOption('groovejoint');
+  expect(await count()).toBe(finder);
+  await page.locator('#outlineAddRect').click();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const w = window as unknown as { hold: boolean; held: (() => void)[] };
+    w.hold = false;
+    w.held.splice(0).forEach((send) => send());
+  });
+  // each tool still has its own well and nothing of the other's
+  await expect(page.locator('#tracePane')).toBeVisible();
+  await showOutline();
+  await expect(page.locator('#outlineCount')).toHaveText(pliers!);
+  await expect.poll(async () => (await sentWells(page))?.map((w) => w.kind)).toEqual(['rect']);
+  await expect.poll(async () => (await wellsOnScreen(page)).length).toBe(1);
+  await page.locator('#tool').selectOption('studfinder');
+  await expect(page.locator('#outlineCount')).toHaveText(finder!);
+  await showOutline();
+  await expect.poll(async () => (await sentWells(page))?.map((w) => w.kind)).toEqual(['circle']);
+  await expect.poll(async () => (await wellsOnScreen(page)).length).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('outline: keys wait while a well is held', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  const s = await scaleOf(page);
+  // D while the only well is being resized: the well stays, and the resize lands when it is let go
+  let grip = (await wellsOnScreen(page))[0]!.grips[0]!;
+  await drag(page, grip, { x: grip.x + 3 * s, y: grip.y }, () => page.keyboard.press('d'));
+  await expect.poll(async () => Math.abs(((await sentWells(page))?.[0]?.d ?? 0) - 16)).toBeLessThan(1);
+  expect((await sentWells(page))!.length).toBe(1);
+  const sixteen = (await sentWells(page))![0]!.d!;
+  // undo while it is being resized again: the resize lands, and the steps before it are still there to undo
+  grip = (await wellsOnScreen(page))[0]!.grips[0]!;
+  await drag(page, grip, { x: grip.x + 2 * s, y: grip.y }, () => page.keyboard.press('ControlOrMeta+z'));
+  await expect.poll(async () => Math.abs(((await sentWells(page))?.[0]?.d ?? 0) - 20)).toBeLessThan(1);
+  await undo(page);
+  await expect.poll(async () => (await sentWells(page))?.[0]?.d).toBe(sixteen);
+  await undo(page);
+  await expect.poll(async () => (await sentWells(page))?.[0]?.d).toBe(10);
+  expect(errors).toEqual([]);
+});
+
+test('outline: a double-click on a picked well\'s grip leaves the outline under it alone', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  const n = await pointCount(page);
+  // the middle of the outline's longest stretch between two points: a double-click there adds a point
+  const pts = await outlinePoints(page);
+  let k = 0;
+  const len = (i: number) => Math.hypot(pts[(i + 1) % pts.length]!.x - pts[i]!.x, pts[(i + 1) % pts.length]!.y - pts[i]!.y);
+  pts.forEach((_, i) => { if (len(i) > len(k)) k = i; });
+  const mid = { x: (pts[k]!.x + pts[(k + 1) % pts.length]!.x) / 2, y: (pts[k]!.y + pts[(k + 1) % pts.length]!.y) / 2 };
+  await page.mouse.dblclick(mid.x, mid.y);
+  await expect(page.locator('#outlineCount')).toHaveText(`${n + 1} points`);
+  await undo(page);
+  await expect(page.locator('#outlineCount')).toHaveText(`${n} points`);
+  // a circle moved so that its first grip lies on that spot
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  const s = await scaleOf(page);
+  const [well] = await wellsOnScreen(page);
+  const made = (await sentWells(page))![0]!;
+  await drag(page, well!.at, { x: mid.x - 5 * s, y: mid.y });
+  await expect.poll(async () => {
+    const g = (await wellsOnScreen(page))[0]!.grips[0]!;
+    return Math.hypot(g.x - mid.x, g.y - mid.y);
+  }).toBeLessThan(1.5);
+  // (the move has reached the layout that is sent)
+  await expect.poll(async () => (await sentWells(page))![0]!.x).not.toBe(made.x);
+  const before = (await sentWells(page))![0]!;
+  // the grip is what both presses pick, so the double-click is the grip's: no point is added under it
+  await page.mouse.dblclick(mid.x, mid.y);
+  await page.waitForTimeout(300);
+  await expect(page.locator('#outlineCount')).toHaveText(`${n} points`);
+  expect(await selectedWell(page)).toBe('0');
+  await expect(page.locator('#outlineWellRemove')).toBeVisible();
+  expect((await sentWells(page))![0]).toEqual(before);
+  expect(errors).toEqual([]);
+});
+
+test('outline: the note that a well does not fit stays in sight in a narrow pane', async ({ page }) => {
+  const errors = pageErrors(page);
+  // the narrowest window with the panes side by side, then one where they are stacked
+  await page.setViewportSize({ width: 1110, height: 800 });
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await page.locator('#outlineAddRect').click();
+  const note = page.locator('#outlineWellNote');
+  for (const size of [{ width: 1110, height: 800 }, { width: 600, height: 900 }]) {
+    await page.setViewportSize(size);
+    await expect(note).toBeVisible();
+    await expect(note).toHaveText('Only 1.05 mm fits');
+    const pane = (await page.locator('#outlinePane').boundingBox())!;
+    const b = (await note.boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(pane.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(pane.x + pane.width);
+    expect(b.y + b.height).toBeLessThanOrEqual(pane.y + pane.height);
+    // and the outline is fitted below the rows of controls, the note's included
+    const rows = (await page.locator('.outline-top').boundingBox())!;
+    await expect.poll(async () => Math.min(...(await outlinePoints(page)).map((q) => q.y))).toBeGreaterThan(rows.y + rows.height);
+  }
+  // a well that fits has no note
+  await page.locator('#outlineWellDeeper').fill('1');
+  await page.keyboard.press('Enter');
+  await expect(note).toBeHidden();
   expect(errors).toEqual([]);
 });

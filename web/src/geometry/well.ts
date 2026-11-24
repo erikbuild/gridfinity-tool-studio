@@ -3,7 +3,7 @@
 import type { ManifoldToplevel } from 'manifold-3d';
 import { clamp } from '../params';
 import { CIRCULAR_SEGMENTS } from './constants';
-import { ccw, signedArea, type Box2, type Ring, type Vec2 } from './pocket';
+import { ringsInside, type Box2, type Ring, type Vec2 } from './pocket';
 
 export interface CircleWell {
   kind: 'circle';
@@ -37,9 +37,11 @@ export const MAX_WELLS = 12;
 const REACH = 1000;
 /** The size and depth a well starts with. */
 const START = { d: 10, w: 12, h: 8, deeper: 2 };
-/** A well added where another is centred (within `SAME` mm) steps this far right and down. */
+/** A well added where another is centred (within `SAME` mm) steps this far aside: right and down, or another
+ * way where the edge of its pocket's box is in the way. */
 const SAME = 1;
 const ASIDE = 3;
+const ASIDE_WAYS: readonly Vec2[] = [[1, 1], [-1, -1], [1, -1], [-1, 1]];
 /** A piece of a well inside its pocket smaller than this (mm²) is not cut. */
 const LEAST_AREA = 0.01;
 
@@ -147,27 +149,38 @@ export function deepenedWell(w: Well, deeper: number): Well {
 /** A well of `kind` at its starting size, centred on `at` inside `within`. Where one of `others` is already
  * centred it steps aside, so no well hides another. */
 export function newWell(kind: Well['kind'], at: Vec2, within: Box2, others: readonly Well[]): Well {
-  let [x, y] = at;
-  for (let n = 0; n <= others.length && others.some((o) => Math.hypot(o.x - x, o.y - y) < SAME); n++) {
-    x += ASIDE;
-    y += ASIDE;
+  const made = (to: Vec2): Well => moveWell(
+    kind === 'circle' ? { kind, x: 0, y: 0, d: START.d, deeper: START.deeper } : { kind, x: 0, y: 0, w: START.w, h: START.h, deeper: START.deeper },
+    to, within);
+  const free = (w: Well) => !others.some((o) => Math.hypot(o.x - w.x, o.y - w.y) < SAME);
+  const there = made(at);
+  if (free(there)) {
+    return there;
   }
-  const w: Well = kind === 'circle' ? { kind, x, y, d: START.d, deeper: START.deeper }
-    : { kind, x, y, w: START.w, h: START.h, deeper: START.deeper };
-  return moveWell(w, [x, y], within);
+  for (const [sx, sy] of ASIDE_WAYS) {
+    for (let n = 1; n <= others.length; n++) {
+      const w = made([at[0] + sx * n * ASIDE, at[1] + sy * n * ASIDE]);
+      if (free(w)) {
+        return w;
+      }
+    }
+  }
+  return there;
 }
 
 /** What is under `at`: the selected well's nearest grip within `reach` (`grip` its index), else the last of
- * `wells` that `at` is inside or within `reach` of (`grip` null). */
+ * `wells` that `at` is inside or within `reach` of (`grip` null). On a small well the grips reach less, so its
+ * middle can still be picked. */
 export function hitWell(
   wells: readonly Well[], at: Vec2, selected: number | null, reach: number,
 ): { i: number; grip: number | null } | null {
   const sel = selected === null ? undefined : wells[selected];
   if (sel && selected !== null) {
-    let best = -1, bestD = reach;
+    let best = -1, bestD = Infinity;
     wellGrips(sel).forEach((g, k) => {
       const d = Math.hypot(g[0] - at[0], g[1] - at[1]);
-      if (d <= bestD) {
+      // a grip reaches no further than halfway to the well's middle, which is left to the body
+      if (d <= Math.min(reach, Math.hypot(g[0] - sel.x, g[1] - sel.y) / 2) && d < bestD) {
         bestD = d;
         best = k;
       }
@@ -193,16 +206,5 @@ export function wellRoom(maxDepth: number, depth: number): number {
 /** The parts of `w` that lie inside `pocket` (both in the part's frame), counter-clockwise: what is cut. A well
  * across a gap in the pocket gives a piece on each side. */
 export function wellInPocket(m: ManifoldToplevel, w: Well, pocket: Ring): Ring[] {
-  const shape = new m.CrossSection([ccw(wellRing(w))], 'Positive');
-  const hole = new m.CrossSection([ccw(pocket)], 'Positive');
-  const inside = shape.intersect(hole);
-  try {
-    return inside.toPolygons()
-      .map((poly) => ccw(poly.map(([x, y]): Vec2 => [x, y])))
-      .filter((ring) => signedArea(ring) > LEAST_AREA);
-  } finally {
-    shape.delete();
-    hole.delete();
-    inside.delete();
-  }
+  return ringsInside(m, wellRing(w), pocket, LEAST_AREA);
 }

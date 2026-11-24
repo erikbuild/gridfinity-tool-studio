@@ -62,6 +62,7 @@
           <button class="btn mini" id="outlineAddCircle" disabled>+ Circle</button>
           <button class="btn mini" id="outlineAddRect" disabled>+ Rectangle</button>
         </span>
+        <span class="outline-well-note" id="outlineWellNote" hidden></span>
       </div>
       <p class="outline-keys" aria-hidden="true"><kbd>D</kbd> delete <kbd>A</kbd> add <kbd>C</kbd> corner/smooth <kbd>S</kbd> straighten <kbd>R</kbd> round <kbd>−</kbd><kbd>+</kbd> detail <kbd>Tab</kbd> next point <kbd>←↑↓→</kbd> nudge <kbd>⌘Z</kbd> undo</p>
       <p id="outlineDetailNote" hidden>How far the outline may stray from the trace. Larger means fewer points.</p>
@@ -78,7 +79,6 @@
             <span class="outline-field"><span id="outlineWellSizeL">Ø</span><input type="number" id="outlineWellSize" min="2" max="200" step="0.5" aria-label="Well diameter in mm"><span id="outlineWellBy">×</span><input type="number" id="outlineWellSize2" min="2" max="200" step="0.5" aria-label="Well length in mm"><span>mm</span></span>
             <span class="outline-field" title="How far below the pocket's floor the well is cut"><label for="outlineWellDeeper">Deeper</label><input type="number" id="outlineWellDeeper" min="0.5" max="30" step="0.5"><span>mm</span></span>
             <button class="btn" id="outlineWellRemove" aria-label="Delete well">Delete</button>
-            <span class="outline-well-note" id="outlineWellNote"></span>
           </span>
         </div>
         <div class="layout-status" id="outlineStatus" role="status" aria-live="polite">Drag a point, a handle or the outline. Double-click to add a point or switch corner and smooth. Scroll to zoom, and drag an empty spot to pan. Add a well to deepen the pocket at one spot.</div>

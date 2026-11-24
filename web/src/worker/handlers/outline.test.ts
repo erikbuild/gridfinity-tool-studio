@@ -463,9 +463,10 @@ describe('wells in the build', () => {
         ...(cells ? { cells } : {}),
       };
       const kit = placeKit(kd.manifold, await kitPresets.get('kit'), kp, layout);
-      const { pockets, shift } = binLayout(kit, kp);
+      const bin = binLayout(kit, kp);
+      const { pockets, shift } = bin;
       expect(Math.hypot(shift[0], shift[1]) > 1).toBe(!cells);
-      const cuts = wellCuts(kd.manifold, kit, shift);
+      const cuts = wellCuts(kd.manifold, kit, bin);
       // the well that misses the pocket is not cut; the other is whole, as deep as its part's pocket and 4 mm more
       expect(cuts).toHaveLength(1);
       expect(cuts[0]).toMatchObject({ depth: 16, below: 12 });
@@ -476,6 +477,26 @@ describe('wells in the build', () => {
       expect(cb.xmax - cb.xmin).toBeCloseTo(8, 6);
       expect(cb.ymax - cb.ymin).toBeCloseTo(14, 6);
     }
+  });
+
+  it('keeps a well inside the bin\'s walls, even where its pocket sticks out of a locked bin', async () => {
+    // a 2 × 5 bin with the needle-nose pushed until its pocket is 3 mm past the bin's right side
+    const pocket = (await outline(params, deps, one())).parts[0]!.pocket;
+    const pb = bounds(pocket);
+    const [, y] = slotMiddle(pocket);
+    const half = (42 * 2 - 0.5) / 2;
+    const wells: Well[] = [{ kind: 'rect', x: pb.xmax - 8, y, w: 16, h: 8, deeper: 3 }];
+    const layout: Layout = { placements: [{ part: 'p1', x: half + 3 - pb.xmax, y: 0, rot: 0, ...own, wells }], cells: [2, 5] };
+    const kit = placeKit(deps.manifold, await diskPresets.get('needlenose'), params, layout);
+    const bin = binLayout(kit, params);
+    expect(Math.max(...bin.pockets[0]!.map((q) => q[0]))).toBeCloseTo(half + 3, 6);
+    const cuts = wellCuts(deps.manifold, kit, bin);
+    // what is left of the well stops 4.4 mm short of the bin's side: the lip's inset and the least wall
+    expect(cuts.length).toBeGreaterThan(0);
+    const reach = Math.max(...cuts.flatMap((c) => c.ring.map((q) => q[0])));
+    expect(reach).toBeCloseTo(half - 4.4, 6);
+    // and the bin still builds
+    expect((await build(params, deps, layout)).indices.length).toBeGreaterThan(1000);
   });
 
   it('does not cut a hidden part\'s wells', async () => {

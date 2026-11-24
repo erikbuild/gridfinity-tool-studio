@@ -116,6 +116,21 @@ function outerRing(cs: CrossSection): Ring {
   return ccw(best);
 }
 
+/** The parts of ring `P` that lie inside ring `within`, counter-clockwise; pieces of `least` mm² or less are
+ * left out. */
+export function ringsInside(m: ManifoldToplevel, P: Ring, within: Ring, least = 0): Ring[] {
+  const scope = new Scope();
+  try {
+    const a = scope.keep(new m.CrossSection([ccw(P)], 'Positive'));
+    const b = scope.keep(new m.CrossSection([ccw(within)], 'Positive'));
+    return scope.keep(a.intersect(b)).toPolygons()
+      .map((poly) => ccw(poly.map(([x, y]): Vec2 => [x, y])))
+      .filter((ring) => signedArea(ring) > least);
+  } finally {
+    scope.free();
+  }
+}
+
 /** Leftmost and rightmost x where the contours cross the horizontal line y = `yy`. */
 function crossingsX(contours: readonly (readonly Vec2[])[], yy: number): [number, number] | null {
   let lo = Infinity;

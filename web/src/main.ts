@@ -286,11 +286,14 @@ const outlineView = new OutlineView($<HTMLCanvasElement>('outlineCanvas'), {
     layoutView.history(redo);
   },
 });
-/** Commit a change to the placement of the part the Outline pane edits, as one undo step. */
+/** The tool and part the Outline pane shows, which its edits are for. */
+let outlineShown: { tool: string; part: string } | null = null;
+/** Commit a change to the placement of the part the Outline pane edits, as one undo step. An edit made while the
+ * pane still shows another tool or part (the next one's outline is on its way) is dropped: it is not this one's. */
 function editOutlinePart(fn: (pl: Placement) => Placement): void {
   const l = currentLayout();
   const id = outlinePart();
-  if (!l || !id) return;
+  if (!l || !id || outlineShown?.tool !== toolMenu.value || outlineShown.part !== id) return;
   layoutView.apply({ ...l, placements: l.placements.map((pl) => (pl.part === id ? fn(pl) : pl)) }, l);
 }
 /** The part the Outline pane edits: the selected one, else the first visible one. */
@@ -317,7 +320,9 @@ function syncOutline(): void {
     li.tabIndex = q.part === id ? 0 : -1;
     return li;
   }));
-  outlineView.show(r && part && pl && id ? {
+  const shown = !!r && !!part && !!pl && !!id;
+  outlineShown = shown ? { tool: toolMenu.value, part: id } : null;
+  outlineView.show(shown ? {
     tool: toolMenu.value, part, placement: pl, label: `Part ${num(id)}`, sheetImage: r.sheetImage, sheetBox: r.sheetBox,
     maxDepth: r.maxDepth,
   } : null);
