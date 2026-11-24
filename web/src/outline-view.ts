@@ -95,6 +95,8 @@ export class OutlineView {
     kind: HTMLButtonElement; straighten: HTMLButtonElement; remove: HTMLButtonElement; reset: HTMLButtonElement;
     round: HTMLButtonElement; radius: HTMLInputElement;
     zoomOut: HTMLButtonElement; zoomFit: HTMLButtonElement; zoomIn: HTMLButtonElement;
+    /** The controls over the top of the pane, which wrap onto more rows when it is narrow. */
+    controls: HTMLElement;
   }, private readonly hooks: OutlineHooks) {
     this.ctx = canvas.getContext('2d')!;
     canvas.addEventListener('pointerdown', (e) => this.down(e));
@@ -129,6 +131,9 @@ export class OutlineView {
     if (key !== (this.kit ? `${this.kit.tool}/${this.kit.part.id}` : '')) {
       this.selected = null;
       this.zoom = FITTED;
+      // a pan still held belongs to the part that was shown: it ends here, so it cannot move this one's view
+      if (this.pan && this.canvas.hasPointerCapture(this.pan.pointer)) this.canvas.releasePointerCapture(this.pan.pointer);
+      this.pan = null;
     }
     this.kit = kit;
     if (kit && kit.sheetImage !== this.imageUrl) {
@@ -614,7 +619,8 @@ export class OutlineView {
     const pts: Ring = [...kit.part.traced, ...kit.part.pocket, ...path.anchors.map((a) => a.p)];
     const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const pad = 36 * dpr, bottom = 112 * dpr, top = 96 * dpr;
+    // the room at the top is the controls' own, with a gap: 96 px for one row of them (and while the pane is hidden)
+    const pad = 36 * dpr, bottom = 112 * dpr, top = Math.max(96, this.ui.controls.getBoundingClientRect().bottom - r.top + 16) * dpr;
     if (!this.drag) {
       const fit = Math.max(1e-6, Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - top - bottom) / (y1 - y0 || 1)));
       // magnified about the zoom's middle, which sits at the middle of that room; at 100% this is the fitted view

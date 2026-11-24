@@ -102,6 +102,22 @@ export function insertAnchor(path: BezierPath, i: number, t: number): { path: Be
   return { path: { anchors }, index: (i % n) + 1 };
 }
 
+/** The parameter between `from` and `to` where the segment is level with `q` along the chord from B(from) to
+ * B(to); `from` or `to` when q lies beyond that end. For a stretch short enough that the segment only moves
+ * away from B(from) along it. */
+function levelWith(c: Cubic, q: Vec2, from: number, to: number): number {
+  const a = evaluate(c, from);
+  const along = sub(evaluate(c, to), a);
+  const want = dot(sub(q, a), along);
+  let lo = from, hi = to;
+  for (let k = 0; k < 40; k++) {
+    const mid = (lo + hi) / 2;
+    if (dot(sub(evaluate(c, mid), a), along) < want) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
 /** The closest point of one cubic to `q`: parameter, point and distance (coarse sampling, then Newton). */
 export function nearestOnCubic(c: Cubic, q: Vec2, samples = 32): { t: number; point: Vec2; dist: number } {
   let t = 0, d0 = Infinity;
@@ -109,6 +125,9 @@ export function nearestOnCubic(c: Cubic, q: Vec2, samples = 32): { t: number; po
     const d = dist(evaluate(c, k / samples), q);
     if (d < d0) { d0 = d; t = k / samples; }
   }
+  // a segment with no handle at an end stands still there (zero derivative), so Newton cannot leave that end:
+  // when it is the closest sample, start from the point level with q on the way to the next sample instead
+  if ((t === 0 || t === 1) && len(derivative(c, t)) < 1e-9) t = levelWith(c, q, t, t === 0 ? 1 / samples : 1 - 1 / samples);
   // Newton on f(t) = (B(t) - q) . B'(t)
   for (let k = 0; k < 6; k++) {
     const p = sub(evaluate(c, t), q), d1 = derivative(c, t), d2 = derivative2(c, t);

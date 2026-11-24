@@ -571,3 +571,19 @@ Expected: all pass, with no new warnings in the output.
 - [ ] **Step 7: Stop and ask Erik to commit**
 
 Suggested message: `feat(web): pan the zoomed Outline pane and keep Tab's point in view`
+
+---
+
+## Changes after the Codex review
+
+The whole branch was reviewed with the Codex review kit (`gpt-6.2-sol`, high effort) once the three tasks were done. It reported five findings. Each was reproduced with a failing test, then fixed.
+
+| Finding | Fix | Test that failed first |
+|---|---|---|
+| Zooming out of a panned view moved the point under the cursor, because the pan limit `(1 - 1/k)` shrank faster than the anchored view | The pan limit is now `min(1, k - 1)` of the part's half size (`clampZoom`), which supersedes the rule in Task 1 | `zoom.test.ts`: "keeps the point under the cursor when zooming out of a panned view"; end-to-end: "zooming out of a panned view keeps the point under the cursor" |
+| Handles past the part's edge could not be panned into view at high zoom | Same change: from 200% up any point of the part can be brought to the middle | `zoom.test.ts`: "lets any point of the box be brought to the middle"; end-to-end: the Tab test now requires every point to land at the same spot |
+| A click or double-click on a long straight edge, just along from its end, missed the edge at high zoom (and so reset the zoom) | `nearestOnCubic` starts from the point level with the cursor when its closest sample is an end with no handle (`path/bezier.ts`) | `path.test.ts`: "nearest point on a straight segment without handles" |
+| The zoom buttons were clipped off the pane in windows narrower than about 1400 px | The top row wraps, and the canvas fits the part below however many rows it takes | End-to-end: "in a narrow window the zoom buttons stay in the pane and the outline clears the controls" |
+| A pan still held while the part or tool changed restored the old zoom on the new part | The pan ends when the part shown changes | End-to-end: "a pan held while the tool changes leaves the next tool fitted" |
+
+Still true after the fix, by design: between 100% and 200% the view glides back towards the fitted frame as you zoom out, so the point under the cursor can drift there. A handle more than half a pane beyond the part's edge at 800% needs one step of zooming out to reach.

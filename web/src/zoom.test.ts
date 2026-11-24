@@ -40,17 +40,27 @@ describe('clampZoom', () => {
   it('holds the fitted view on the box centre', () => {
     expect(clampZoom({ k: 1, centre: [33, 44] }, box)).toEqual({ k: 1, centre: [10, 0] });
   });
-  it('lets the middle move (1 - 1/k) of the half size from the centre', () => {
+  it('lets the middle reach the edge of the box from 200% up, and (k - 1) of the way there below that', () => {
     expect(clampZoom({ k: 2, centre: [20, 10] }, box)).toEqual({ k: 2, centre: [20, 10] });
-    expect(clampZoom({ k: 2, centre: [90, -90] }, box)).toEqual({ k: 2, centre: [35, -50] });
-    expect(clampZoom({ k: 8, centre: [-100, 0] }, box)).toEqual({ k: 8, centre: [-33.75, 0] });
+    expect(clampZoom({ k: 1.5, centre: [90, -90] }, box)).toEqual({ k: 1.5, centre: [35, -50] });
+    expect(clampZoom({ k: 2, centre: [90, -190] }, box)).toEqual({ k: 2, centre: [60, -100] });
+    expect(clampZoom({ k: 8, centre: [-100, 0] }, box)).toEqual({ k: 8, centre: [-40, 0] });
   });
-  it('keeps the far edge of the box in view at the limit', () => {
-    for (const k of [1.5, 3, 8]) {
+  it('lets any point of the box be brought to the middle from 200% up', () => {
+    expect(clampZoom({ k: 2, centre: [60, 100] }, box)).toEqual({ k: 2, centre: [60, 100] });
+    expect(clampZoom({ k: 8, centre: [-40, -100] }, box)).toEqual({ k: 8, centre: [-40, -100] });
+  });
+  it('never lets the box leave the middle of the pane', () => {
+    for (const k of [1.25, 1.5, 3, 8]) {
       const z = clampZoom({ k, centre: [1e6, 0] }, box);
-      // the edge sits where it does in the fitted view: 50 mm of fitted-view width from the middle
-      expect((box.xmax - z.centre[0]) * k).toBeCloseTo(50, 9);
+      expect(box.xmax - z.centre[0]).toBeGreaterThanOrEqual(0);
     }
+  });
+  it('keeps the point under the cursor when zooming out of a panned view, down to 200%', () => {
+    // panned towards the right end at 400%, the cursor on a point near it
+    const z = clampZoom(zoomAbout({ k: 4, centre: [50, 0] }, [55, 0], 2), box);
+    expect(z).toEqual({ k: 2, centre: [45, 0] });
+    expect((55 - z.centre[0]) * z.k).toBeCloseTo((55 - 50) * 4, 9);
   });
   it('limits the magnification and falls back to fitted for a view that is not finite', () => {
     expect(clampZoom({ k: 20, centre: [10, 0] }, box).k).toBe(MAX_ZOOM);

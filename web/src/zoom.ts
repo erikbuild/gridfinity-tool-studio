@@ -30,15 +30,16 @@ export function fitted(box: Box2): Zoom {
 }
 
 /** `z` kept in reach of `box`: the magnification within 1..MAX_ZOOM, and the middle no further from the box's
- * centre than (1 - 1/k) of its half size, so the fitted view shows all of the box and no zoom loses it. A view
- * that isn't finite becomes the fitted one. */
+ * centre than (k - 1) of its half size, up to all of it. So 100% is the fitted view, from 200% up any point of
+ * the box can be brought to the middle (and zooming out keeps the point under the cursor), and the box never
+ * leaves the middle of the pane. A view that isn't finite becomes the fitted one. */
 export function clampZoom(z: Zoom, box: Box2): Zoom {
   const fit = fitted(box);
   if (![z.k, z.centre[0], z.centre[1]].every(Number.isFinite)) {
     return fit;
   }
   const k = clamp(z.k, 1, MAX_ZOOM);
-  const reach = 1 - 1 / k;
+  const reach = Math.min(1, k - 1);
   const rx = (reach * (box.xmax - box.xmin)) / 2;
   const ry = (reach * (box.ymax - box.ymin)) / 2;
   return {

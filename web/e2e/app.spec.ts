@@ -1165,15 +1165,89 @@ test('outline: Tab keeps the point it picks in view when zoomed', async ({ page 
   await canvas.focus();
   const box = (await canvas.boundingBox())!;
   const n = await pointCount(page);
+  let middle: { x: number; y: number } | null = null;
   for (let i = 0; i < n; i++) {
     await page.keyboard.press('Tab');
     await expect(page.locator('#outlineStatus')).toHaveText(new RegExp(`^Point ${i + 1} of ${n}`));
     const p = (await outlinePoints(page))[i]!;
-    expect(p.x).toBeGreaterThan(box.x);
-    expect(p.x).toBeLessThan(box.x + box.width);
-    expect(p.y).toBeGreaterThan(box.y);
-    expect(p.y).toBeLessThan(box.y + box.height);
+    // every point, the outermost ones too, comes to the same spot in the middle of the pane
+    middle ??= p;
+    expect(Math.abs(p.x - middle.x)).toBeLessThan(1.5);
+    expect(Math.abs(p.y - middle.y)).toBeLessThan(1.5);
   }
+  expect(Math.abs(middle!.x - (box.x + box.width / 2))).toBeLessThan(box.width / 6);
+  expect(Math.abs(middle!.y - (box.y + box.height / 2))).toBeLessThan(box.height / 6);
+  expect(errors).toEqual([]);
+});
+
+test('outline: zooming out of a panned view keeps the point under the cursor', async ({ page }) => {
+  const errors = pageErrors(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  // the outline's lowest point brought to the middle at 400%: a view panned to the end of the part
+  const fit = await outlinePoints(page);
+  const low = fit.reduce((best, p, i) => (p.y > fit[best]!.y ? i : best), 0);
+  for (let i = 0; i < 4; i++) await page.locator('#outlineZoomIn').click();
+  await expect(page.locator('#outlineZoomFit')).toHaveText('400%');
+  await page.locator('#outlineCanvas').focus();
+  for (let i = 0; i <= low; i++) await page.keyboard.press('Tab');
+  await expect(page.locator('#outlineStatus')).toHaveText(new RegExp(`^Point ${low + 1} of `));
+  const before = (await outlinePoints(page))[low]!;
+  await page.mouse.move(before.x, before.y);
+  await page.mouse.wheel(0, 100); // exp(-100 * 0.002): 400% to 327%
+  await expect.poll(() => zoomOf(page)).toBeCloseTo(3.275, 2);
+  const after = (await outlinePoints(page))[low]!;
+  expect(Math.abs(after.x - before.x)).toBeLessThan(1);
+  expect(Math.abs(after.y - before.y)).toBeLessThan(1);
+  expect(errors).toEqual([]);
+});
+
+test('outline: a pan held while the tool changes leaves the next tool fitted', async ({ page }) => {
+  const errors = pageErrors(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await page.locator('#outlineZoomIn').click();
+  await page.locator('#outlineZoomIn').click();
+  const spot = await emptySpot(page);
+  await page.mouse.move(spot.x, spot.y);
+  await page.mouse.down();
+  await page.mouse.move(spot.x - 30, spot.y, { steps: 3 });
+  // the tool changes under the held pointer (from the keyboard, say)
+  await page.locator('#tool').selectOption('studfinder');
+  await expect.poll(() => zoomOf(page)).toBe(1);
+  await page.mouse.move(spot.x - 60, spot.y, { steps: 3 });
+  expect(await zoomOf(page)).toBe(1);
+  await page.mouse.up();
+  expect(await zoomOf(page)).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('outline: in a narrow window the zoom buttons stay in the pane and the outline clears the controls', async ({ page }) => {
+  const errors = pageErrors(page);
+  // narrow enough that the controls take two rows, and short enough that the part is fitted to the pane's height
+  await page.setViewportSize({ width: 1200, height: 560 });
+  await openKit(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  const pane = (await page.locator('#outlinePane').boundingBox())!;
+  for (const id of ['outlineZoomOut', 'outlineZoomFit', 'outlineZoomIn']) {
+    const b = (await page.locator(`#${id}`).boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(pane.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(pane.x + pane.width);
+  }
+  // the fitted outline starts below the controls, however many rows they take
+  const rows = (await page.locator('.outline-top').boundingBox())!;
+  const pts = await outlinePoints(page);
+  expect(Math.min(...pts.map((p) => p.y))).toBeGreaterThan(rows.y + rows.height);
+  await page.locator('#outlineZoomIn').click();
+  await expect(page.locator('#outlineZoomFit')).toHaveText('150%');
+  await page.locator('#outlineZoomOut').click();
+  await expect(page.locator('#outlineZoomFit')).toHaveText('100%');
+  await page.locator('#outlineZoomIn').click();
+  await page.locator('#outlineZoomFit').click();
+  await expect(page.locator('#outlineZoomFit')).toHaveText('100%');
   expect(errors).toEqual([]);
 });
 

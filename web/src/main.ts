@@ -264,7 +264,7 @@ const outlineView = new OutlineView($<HTMLCanvasElement>('outlineCanvas'), {
   remove: $<HTMLButtonElement>('outlineRemove'), reset: $<HTMLButtonElement>('outlineReset'),
   round: $<HTMLButtonElement>('outlineRound'), radius: input('outlineRadius'),
   zoomOut: $<HTMLButtonElement>('outlineZoomOut'), zoomFit: $<HTMLButtonElement>('outlineZoomFit'),
-  zoomIn: $<HTMLButtonElement>('outlineZoomIn'),
+  zoomIn: $<HTMLButtonElement>('outlineZoomIn'), controls: $('outlineTop'),
 }, {
   change(path, _said, mirrored) {
     const l = currentLayout();

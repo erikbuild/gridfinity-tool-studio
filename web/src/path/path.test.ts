@@ -103,6 +103,26 @@ describe('cubic Bézier maths', () => {
   });
 });
 
+describe('nearest point on a straight segment without handles', () => {
+  // its control points sit on its ends, so it slows to a stop at each end: the samples bunch up there
+  const straight: BezierPath = {
+    anchors: [
+      { p: [0, 0], hin: [0, 0], hout: [0, 0], kind: 'corner' },
+      { p: [100, 0], hin: [0, 0], hout: [0, 0], kind: 'corner' },
+      { p: [50, 80], hin: [0, 0], hout: [0, 0], kind: 'corner' },
+    ],
+  };
+
+  it('finds the foot of a point just along from either end, as the outline picker samples it', () => {
+    for (const x of [0.1, 99.9]) {
+      const r = nearest(straight, [x, 0.05], 24);
+      expect(r.seg).toBe(0);
+      expect(r.dist).toBeCloseTo(0.05, 2);
+      expect(r.point[0]).toBeCloseTo(x, 1);
+    }
+  });
+});
+
 describe('Schneider fitting', () => {
   it('fits an open run of points within the tolerance', () => {
     const pts: Vec2[] = Array.from({ length: 200 }, (_, k) => [k * 0.5, 10 * Math.sin(k * 0.04)]);
