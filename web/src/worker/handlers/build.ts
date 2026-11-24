@@ -1,20 +1,23 @@
 // The 3D bin: the kit's pockets for the current parameters and layout, each cut at its own depth into a
-// gridfinity bin of the layout's locked size or one that fits them.
+// gridfinity bin of the layout's locked size or one that fits them, and the parts' wells cut into their floors.
 import { genbin } from '../../geometry/bin';
 import type { Layout } from '../../kit';
 import { clampParams, MAX_CELLS, type Params } from '../../params';
 import type { Deps } from '../deps';
 import { PipelineError, type BuildResult } from '../protocol';
-import { binLayout, placeKit } from './placed';
+import { binLayout, placeKit, wellCuts } from './placed';
 
 export async function build(raw: Params, { manifold, presets }: Deps, layout?: Layout): Promise<BuildResult> {
   const p = clampParams(raw);
   const kit = placeKit(manifold, await presets.get(p.tool), p, layout);
-  const { nx, ny, pockets } = binLayout(kit, p);
+  const { nx, ny, pockets, shift } = binLayout(kit, p);
   if (nx > MAX_CELLS || ny > MAX_CELLS) {
     throw new PipelineError('too-large', `This tool needs a ${nx}×${ny} bin; the largest is ${MAX_CELLS}×${MAX_CELLS}.`);
   }
-  const cuts = pockets.map((ring, i) => ({ ring, depth: kit.visible[i]!.placement.depth }));
+  // the pockets first, so the bin's depths are theirs in order; then the wells in their floors
+  const cuts = [
+    ...pockets.map((ring, i) => ({ ring, depth: kit.visible[i]!.placement.depth })), ...wellCuts(manifold, kit, shift),
+  ];
   const bin = genbin(manifold, cuts, nx, ny, p);
   const depths = new Map(kit.visible.map((q, i) => [q, bin.effectiveDepths[i]!]));
   return {

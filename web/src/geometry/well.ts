@@ -1,8 +1,9 @@
 // ABOUTME: Wells: deeper spots in a pocket's floor, each a circle or an upright rectangle in its part's frame (mm).
 // ABOUTME: Their outline, the limits they are kept within, picking, and the edits the Outline pane makes to them.
+import type { ManifoldToplevel } from 'manifold-3d';
 import { clamp } from '../params';
 import { CIRCULAR_SEGMENTS } from './constants';
-import type { Box2, Ring, Vec2 } from './pocket';
+import { ccw, signedArea, type Box2, type Ring, type Vec2 } from './pocket';
 
 export interface CircleWell {
   kind: 'circle';
@@ -39,6 +40,8 @@ const START = { d: 10, w: 12, h: 8, deeper: 2 };
 /** A well added where another is centred (within `SAME` mm) steps this far right and down. */
 const SAME = 1;
 const ASIDE = 3;
+/** A piece of a well inside its pocket smaller than this (mm²) is not cut. */
+const LEAST_AREA = 0.01;
 
 const size = (v: number) => clamp(v, WELL_SIZE[0], WELL_SIZE[1]);
 const depth = (v: number) => clamp(v, WELL_DEEPER[0], WELL_DEEPER[1]);
@@ -185,4 +188,21 @@ export function hitWell(
  * `maxDepth` mm. */
 export function wellRoom(maxDepth: number, depth: number): number {
   return Math.max(0, maxDepth - depth);
+}
+
+/** The parts of `w` that lie inside `pocket` (both in the part's frame), counter-clockwise: what is cut. A well
+ * across a gap in the pocket gives a piece on each side. */
+export function wellInPocket(m: ManifoldToplevel, w: Well, pocket: Ring): Ring[] {
+  const shape = new m.CrossSection([ccw(wellRing(w))], 'Positive');
+  const hole = new m.CrossSection([ccw(pocket)], 'Positive');
+  const inside = shape.intersect(hole);
+  try {
+    return inside.toPolygons()
+      .map((poly) => ccw(poly.map(([x, y]): Vec2 => [x, y])))
+      .filter((ring) => signedArea(ring) > LEAST_AREA);
+  } finally {
+    shape.delete();
+    hole.delete();
+    inside.delete();
+  }
 }

@@ -1,7 +1,9 @@
 // A kit's pockets: each part's tool and pocket made in its own upright frame with its own settings, then
 // turned and moved into the bin by its placement. Shared by the outline and build handlers.
 import type { ManifoldToplevel } from 'manifold-3d';
+import type { PocketCut } from '../../geometry/bin';
 import { bounds, footprint, makePocket, type Ring, type Vec2 } from '../../geometry/pocket';
+import { wellInPocket } from '../../geometry/well';
 import { placeRing, resolveLayout, type Layout, type Part, type Placement } from '../../kit';
 import { clamp, MAX_CELLS, type Params } from '../../params';
 import { checkRing, toRing } from '../../path/ring';
@@ -51,13 +53,13 @@ export function placeKit(m: ManifoldToplevel, preset: PresetData, p: Params, req
   return { layout, all, visible };
 }
 
-/** The pockets moved so their combined bounding box is centred on the origin, as the bin's are. */
-function centred(rings: readonly Ring[]): Ring[] {
+/** What moves the pockets so their combined bounding box is centred on the origin, as the bin's are. */
+function centring(rings: readonly Ring[]): Vec2 {
   const b = bounds(rings.flat());
-  const cx = (b.xmin + b.xmax) / 2;
-  const cy = (b.ymin + b.ymax) / 2;
-  return rings.map((P) => P.map(([x, y]): Vec2 => [x - cx, y - cy]));
+  return [-(b.xmin + b.xmax) / 2, -(b.ymin + b.ymax) / 2];
 }
+
+const moved = (P: Ring, [dx, dy]: Vec2): Ring => P.map(([x, y]): Vec2 => [x + dx, y + dy]);
 
 export interface BinLayout {
   nx: number;
@@ -66,6 +68,8 @@ export interface BinLayout {
   locked: boolean;
   /** The visible pockets where they are cut (mm, bin centred on the origin). */
   pockets: Ring[];
+  /** What the placed pockets were moved by to lie there: nothing in a locked bin. */
+  shift: Vec2;
 }
 
 /** The bin for a kit: a locked size as given (whole cells, or half cells with half-grid feet, at most
@@ -76,8 +80,18 @@ export function binLayout(kit: PlacedKit, p: Params): BinLayout {
   if (cells) {
     const step = p.halfGrid ? 0.5 : 1;
     const n = (v: number) => clamp(Math.round((Number.isFinite(v) ? v : 1) / step) * step, step, MAX_CELLS);
-    return { nx: n(cells[0]), ny: n(cells[1]), locked: true, pockets: placed };
+    return { nx: n(cells[0]), ny: n(cells[1]), locked: true, pockets: placed, shift: [0, 0] };
   }
   const [nx, ny] = footprint(placed, p.fillet, p.halfGrid);
-  return { nx, ny, locked: false, pockets: centred(placed) };
+  const shift = centring(placed);
+  return { nx, ny, locked: false, pockets: placed.map((P) => moved(P, shift)), shift };
+}
+
+/** The visible parts' wells as cuts where they lie in the bin (`shift` as binLayout gives it): of each well
+ * the pieces inside its part's pocket, cut from that pocket's floor down by the well's own `deeper`. */
+export function wellCuts(m: ManifoldToplevel, kit: PlacedKit, shift: Vec2): PocketCut[] {
+  return kit.visible.flatMap(({ placement: pl, pocket }) => (pl.wells ?? []).flatMap((w) =>
+    wellInPocket(m, w, pocket).map((ring): PocketCut => ({
+      ring: moved(placeRing(ring, pl), shift), depth: pl.depth + w.deeper, below: pl.depth,
+    }))));
 }

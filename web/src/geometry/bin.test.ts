@@ -187,6 +187,102 @@ describe('pockets at their own depths', () => {
       expect(r.effectiveDepth).toBeCloseTo(maxDepth(3), 9);
     });
   });
+
+  describe('wells: cuts below a pocket\'s floor', () => {
+    // a 40 × 60 mm pocket 10 mm deep in a 2 × 2, 5U bin: its floor is at 20.6 mm, a well 3 mm deeper at 17.6
+    const p: BinParams = { u: 5, depth: 0, fillet: 3.175, bfillet: 0 };
+    const recessZ = 5 * 7 - 4.4;
+    const pocket: PocketCut = { ring: rect(-20, -30, 40, 60), depth: 10 };
+    const well = (ring: Ring, depth = 13): PocketCut => ({ ring, depth, below: 10 });
+    /** What the cuts take out of the bin at each of `depths` below the pocket opening (mm²), and in all (mm³),
+     * beyond what the pocket alone takes. */
+    const taken = (cuts: PocketCut[], depths: number[], q: BinParams = p) => {
+      const alone = withBin([pocket], 2, 2, q, ({ bin }) => ({ areas: depths.map((d) => sliceArea(bin, recessZ - d)), volume: bin.volume() }));
+      return withBin([pocket, ...cuts], 2, 2, q, ({ bin }) => ({
+        areas: depths.map((d, i) => alone.areas[i]! - sliceArea(bin, recessZ - d)), volume: alone.volume - bin.volume(),
+      }));
+    };
+    const sound = (cuts: PocketCut[], q: BinParams = p) => withBin([pocket, ...cuts], 2, 2, q, ({ bin }) => {
+      expect(bin.status()).toBe('NoError');
+      expect(bin.genus()).toBe(0);
+      const parts = bin.decompose();
+      expect(parts.length).toBe(1);
+      parts.forEach((x) => x.delete());
+    });
+
+    it('takes a well out of the floor and leaves the pocket above it as it was', () => {
+      const cuts = [well(rect(-5, -5, 10, 10))];
+      sound(cuts);
+      // in the top round-over, in the pocket, between the two floors, and under the well
+      const { areas, volume } = taken(cuts, [0.5, 5, 11.5, 14]);
+      expect(areas[0]).toBeCloseTo(0, 1);
+      expect(areas[1]).toBeCloseTo(0, 1);
+      expect(areas[2]).toBeCloseTo(100, 0);
+      expect(areas[3]).toBeCloseTo(0, 1);
+      expect(Math.abs(volume - 300)).toBeLessThan(0.5);
+      withBin([pocket, ...cuts], 2, 2, p, (r) => expect(r.effectiveDepths).toEqual([10, 13]));
+      expect(liveObjects()).toBe(0);
+    });
+
+    it('keeps the bin\'s outside as it was', () => {
+      const box = (cuts: PocketCut[]) => genbin(m, [pocket, ...cuts], 2, 2, p).bbox;
+      expect(box([well(rect(-5, -5, 10, 10))])).toEqual(box([]));
+    });
+
+    it('cuts a well that shares the pocket\'s wall as one sound solid', () => {
+      const cuts = [well(rect(10, -5, 10, 10))];
+      sound(cuts);
+      const { areas, volume } = taken(cuts, [0.5, 5, 11.5]);
+      expect(areas[0]).toBeCloseTo(0, 1);
+      expect(areas[1]).toBeCloseTo(0, 1);
+      expect(areas[2]).toBeCloseTo(100, 0);
+      expect(Math.abs(volume - 300)).toBeLessThan(0.5);
+    });
+
+    it('never opens the pocket\'s top: a well\'s cut starts at the pocket\'s floor', () => {
+      // a ring outside the pocket shows what the cut itself removes
+      const { areas } = taken([well(rect(26, -5, 10, 10))], [0.5, 5, 9.9, 11.5]);
+      expect(areas[0]).toBeCloseTo(0, 1);
+      expect(areas[1]).toBeCloseTo(0, 1);
+      expect(areas[2]).toBeCloseTo(0, 1);
+      expect(areas[3]).toBeCloseTo(100, 0);
+    });
+
+    it('rounds a well\'s floor into its walls with the bottom round', () => {
+      const round = { ...p, bfillet: 2 };
+      const cuts = [well(rect(-5, -5, 10, 10))];
+      sound(cuts, round);
+      const { volume } = taken(cuts, [], round);
+      expect(volume).toBeLessThan(300);
+      expect(volume).toBeGreaterThan(200);
+    });
+
+    it('opens a shallow well to its full size at the pocket\'s floor, however large the bottom round', () => {
+      // 1 mm deep with a 2 mm bottom round: the round is cut down to what the well's own height allows
+      const { areas } = taken([well(rect(-5, -5, 10, 10), 11)], [10.1], { ...p, bfillet: 2 });
+      expect(areas[0]).toBeCloseTo(100, 0);
+    });
+
+    it('cuts nothing when the well has no room under the pocket', () => {
+      expect(Math.abs(taken([well(rect(-5, -5, 10, 10), 10)], []).volume)).toBeLessThan(1e-6);
+      expect(Math.abs(taken([well(rect(-5, -5, 10, 10), 10.02)], []).volume)).toBeLessThan(1e-6);
+      // 3U: the pocket is already at the lowest floor, so a well below it has nowhere to go
+      const low: BinParams = { ...p, u: 3 };
+      const deep: PocketCut = { ring: pocket.ring, depth: 20 };
+      const alone = withBin([deep], 2, 2, low, ({ bin }) => bin.volume());
+      const both = withBin([deep, { ring: rect(-5, -5, 10, 10), depth: 30, below: 20 }], 2, 2, low, ({ bin }) => bin.volume());
+      expect(Math.abs(alone - both)).toBeLessThan(1e-6);
+      expect(liveObjects()).toBe(0);
+    });
+
+    it('cuts overlapping wells of one depth as one, and the deeper of two where they differ', () => {
+      const cuts = [well(rect(-8, -5, 10, 10)), well(rect(-2, -5, 10, 10)), well(rect(-2, 8, 6, 6), 15)];
+      sound(cuts);
+      const { areas } = taken(cuts, [11.5, 14]);
+      expect(areas[0]).toBeCloseTo(160 + 36, 0);
+      expect(areas[1]).toBeCloseTo(36, 0);
+    });
+  });
 });
 
 describe('bin edge cases', () => {

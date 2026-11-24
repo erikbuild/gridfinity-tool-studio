@@ -14,6 +14,10 @@ import { refit } from '../../path/edit';
 import { toRing } from '../../path/ring';
 import { build } from './build';
 import { outline } from './outline';
+import { binLayout, placeKit, wellCuts } from './placed';
+import type { Well } from '../../geometry/well';
+import { inRing } from '../../layout-view';
+import type { BuildResult } from '../protocol';
 
 const readPublic = <T>(file: string): T =>
   JSON.parse(readFileSync(fileURLToPath(new URL(`../../../../tests/fixtures/web-presets/${file}`, import.meta.url)), 'utf-8')) as T;
@@ -359,5 +363,133 @@ describe('edited outlines', () => {
     // junk is dropped by the clamp
     const junk = await outline(params, deps, { placements: [{ ...pl, path: { anchors: [{ p: [Number.NaN, 0] }] } as never }] });
     expect(junk.layout.placements[0]!.path).toBeUndefined();
+  });
+});
+
+describe('wells in the build', () => {
+  /** The needle-nose and the stripper as a two-part kit. */
+  const kitPresets: PresetSource = {
+    ...diskPresets,
+    get: async (id) => {
+      if (id !== 'kit') return diskPresets.get(id);
+      const nn = await diskPresets.get('needlenose');
+      const st = await diskPresets.get('stripper');
+      return { ...nn, id: 'kit', parts: [partFromPreset(nn, 'p1'), partFromPreset(st, 'p2')] };
+    },
+  };
+  // 5U leaves 15 mm under a 10 mm pocket; no round-overs, to keep the builds quick
+  const params = { ...DEFAULTS, tool: 'needlenose', sym: true, u: 5, fillet: 0 };
+  const own = settingsFromParams(params);
+  const one = (wells?: Well[]): Layout => ({ placements: [{ part: 'p1', x: 0, y: 0, rot: 0, ...own, ...(wells ? { wells } : {}) }] });
+  /** The middle of the finger slot, which is part of the pocket whatever the tool: halfway between the pocket's
+   * outermost crossings of the slot's line. */
+  const slotMiddle = (pocket: Ring): [number, number] => {
+    const b = bounds(pocket);
+    const y = b.ymin + params.slotFrac * (b.ymax - b.ymin);
+    const xs = pocket.flatMap(([x0, y0], i) => {
+      const [x1, y1] = pocket[(i + 1) % pocket.length]!;
+      return (y0 - y) * (y1 - y) < 0 ? [x0 + ((y - y0) / (y1 - y0)) * (x1 - x0)] : [];
+    });
+    return [(Math.min(...xs) + Math.max(...xs)) / 2, y];
+  };
+  /** Volume of a built bin's mesh (mm³). */
+  const volume = ({ positions: q, indices }: BuildResult): number => {
+    let v = 0;
+    for (let t = 0; t < indices.length; t += 3) {
+      const [a, b, c] = [indices[t]! * 3, indices[t + 1]! * 3, indices[t + 2]! * 3];
+      v += q[a]! * (q[b + 1]! * q[c + 2]! - q[b + 2]! * q[c + 1]!) - q[a + 1]! * (q[b]! * q[c + 2]! - q[b + 2]! * q[c]!)
+        + q[a + 2]! * (q[b]! * q[c + 1]! - q[b + 1]! * q[c]!);
+    }
+    return v / 6;
+  };
+  /** Distance from a point to the nearest side of a ring. */
+  const toRingEdge = ([x, y]: [number, number], P: Ring): number => Math.min(...P.map(([x0, y0], i) => {
+    const [x1, y1] = P[(i + 1) % P.length]!;
+    const t = Math.min(1, Math.max(0, ((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / ((x1 - x0) ** 2 + (y1 - y0) ** 2 || 1)));
+    return Math.hypot(x - x0 - t * (x1 - x0), y - y0 - t * (y1 - y0));
+  }));
+  /** Area of the 64-sided circle a 10 mm round well is cut as. */
+  const DISC = 32 * 25 * Math.sin((2 * Math.PI) / 64);
+
+  it('cuts a well in the pocket\'s floor as deep as asked', async () => {
+    const [x, y] = slotMiddle((await outline(params, deps)).parts[0]!.pocket);
+    const plain = await build(params, deps, one());
+    const welled = await build(params, deps, one([{ kind: 'circle', x, y, d: 10, deeper: 3 }]));
+    expect(Math.abs(volume(plain) - volume(welled) - DISC * 3)).toBeLessThan(1);
+    expect([welled.nx, welled.ny]).toEqual([plain.nx, plain.ny]);
+    // the part's own depth is reported as before
+    expect(welled.effectiveDepths).toEqual([10]);
+    expect(liveObjects()).toBe(0);
+  });
+
+  it('cuts a well only as deep as the bin\'s floor allows', async () => {
+    // 3U: 11.05 mm at most, so 1.05 mm under a 10 mm pocket
+    const low = { ...params, u: 3 };
+    const [x, y] = slotMiddle((await outline(low, deps)).parts[0]!.pocket);
+    const plain = await build(low, deps, one());
+    const welled = await build(low, deps, one([{ kind: 'circle', x, y, d: 10, deeper: 3 }]));
+    expect(Math.abs(volume(plain) - volume(welled) - DISC * 1.05)).toBeLessThan(1);
+  });
+
+  it('cuts nothing for a well outside the pocket, and sizes and checks the bin as without it', async () => {
+    const far: Well[] = [{ kind: 'rect', x: 500, y: 0, w: 30, h: 30, deeper: 5 }];
+    const plain = await build(params, deps, one());
+    const welled = await build(params, deps, one(far));
+    expect(Math.abs(volume(plain) - volume(welled))).toBeLessThan(1e-6 * volume(plain));
+    // a well across the pocket's edge leaves the bin's size and warnings alone too
+    const o = await outline(params, deps, one());
+    const b = bounds(o.parts[0]!.pocket);
+    const across: Well[] = [{ kind: 'rect', x: b.xmax, y: (b.ymin + b.ymax) / 2, w: 60, h: 60, deeper: 5 }];
+    const w = await outline(params, deps, one(across));
+    expect([w.nx, w.ny, w.w, w.h, w.warnings]).toEqual([o.nx, o.ny, o.w, o.h, o.warnings]);
+    expect(w.layout.placements[0]!.wells).toEqual(across);
+    const cut = await build(params, deps, one(across));
+    expect([cut.nx, cut.ny]).toEqual([plain.nx, plain.ny]);
+    expect(volume(plain) - volume(cut)).toBeGreaterThan(100);
+  });
+
+  it('places a turned and moved part\'s wells under that part, in a bin sized to fit or locked', async () => {
+    const kd: Deps = { ...deps, presets: kitPresets };
+    const kp = { ...params, tool: 'kit', sym: false };
+    const traced = await outline(kp, kd);
+    const [x, y] = slotMiddle(traced.parts[1]!.pocket);
+    const wells: Well[] = [{ kind: 'rect', x, y, w: 14, h: 8, deeper: 4 }, { kind: 'circle', x: x + 500, y, d: 10, deeper: 2 }];
+    for (const cells of [undefined, [8, 8] as [number, number]]) {
+      const layout: Layout = {
+        placements: [
+          { part: 'p1', x: -70, y: 12, rot: 0, ...own },
+          { part: 'p2', x: 45, y: -9, rot: 90, ...own, depth: 12, wells },
+        ],
+        ...(cells ? { cells } : {}),
+      };
+      const kit = placeKit(kd.manifold, await kitPresets.get('kit'), kp, layout);
+      const { pockets, shift } = binLayout(kit, kp);
+      expect(Math.hypot(shift[0], shift[1]) > 1).toBe(!cells);
+      const cuts = wellCuts(kd.manifold, kit, shift);
+      // the well that misses the pocket is not cut; the other is whole, as deep as its part's pocket and 4 mm more
+      expect(cuts).toHaveLength(1);
+      expect(cuts[0]).toMatchObject({ depth: 16, below: 12 });
+      expect(cuts[0]!.ring).toHaveLength(4);
+      for (const q of cuts[0]!.ring) expect(inRing(q, pockets[1]!) || toRingEdge(q, pockets[1]!) < 0.01).toBe(true);
+      // turned a quarter: 14 mm across the part is 14 mm along the bin's y
+      const cb = bounds(cuts[0]!.ring);
+      expect(cb.xmax - cb.xmin).toBeCloseTo(8, 6);
+      expect(cb.ymax - cb.ymin).toBeCloseTo(14, 6);
+    }
+  });
+
+  it('does not cut a hidden part\'s wells', async () => {
+    const kd: Deps = { ...deps, presets: kitPresets };
+    const kp = { ...params, tool: 'kit', sym: false };
+    const [x, y] = slotMiddle((await outline(kp, kd)).parts[1]!.pocket);
+    const kit = (wells?: Well[]): Layout => ({
+      placements: [
+        { part: 'p1', x: 0, y: 0, rot: 0, ...own },
+        { part: 'p2', x: 0, y: 0, rot: 0, ...own, hidden: true, ...(wells ? { wells } : {}) },
+      ],
+    });
+    const plain = await build(kp, kd, kit());
+    const welled = await build(kp, kd, kit([{ kind: 'circle', x, y, d: 10, deeper: 3 }]));
+    expect(Math.abs(volume(plain) - volume(welled))).toBeLessThan(1e-6 * volume(plain));
   });
 });

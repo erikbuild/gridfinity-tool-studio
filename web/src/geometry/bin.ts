@@ -27,6 +27,8 @@ const RECT_SEGMENTS = 48;
 const HOLE_SEGMENTS = 48;
 /** Vertices closer than this (mm) are merged in the final mesh, as in the Python reference. */
 const SIMPLIFY_TOL = 1e-3;
+/** A well is cut only when its floor is at least this far (mm) under the floor of the pocket it is in. */
+const WELL_MIN = 0.05;
 
 export interface BinParams {
   /** Height in 7 mm units. */
@@ -87,6 +89,9 @@ class Scope {
 export interface PocketCut {
   ring: Ring;
   depth: number;
+  /** Set for a well in the floor of a pocket this deep (mm): the cut has no top round-over and only removes
+   * what lies below that floor. */
+  below?: number;
 }
 
 /** Pockets as given to genbin: one ring or several (all at `p.depth`), or cuts with their own depths. */
@@ -182,14 +187,20 @@ export function genbinManifold(
       return f - Math.sqrt(Math.max(0, f * f - (f - d) ** 2));
     };
     const cutters: Manifold[] = [];
+    /** The bottom round of a cut `height` mm tall: the setting, less where the cut is too shallow for it. */
+    const bottomRound = (height: number) => Math.max(0, Math.min(p.bfillet, height - 0.5));
     /** Cutters for the pockets `rings` with their floor at `floorTop`, one per pocket: a slab down to the floor
-     * and its round-over layers. */
-    const pocketCutters = (rings: Ring[], floorTop: number): void => {
-      const ft = Math.max(0, Math.min(p.fillet, recessZ - floorTop - 0.5)); // top: convex, flares out
-      const fb = Math.max(0, Math.min(p.bfillet, recessZ - floorTop - 0.5)); // bottom: concave, insets in
+     * and its round-over layers. With `ceiling`, they are wells in a pocket whose floor is there: no top
+     * round-over, and a slab that only reaches up into that pocket's own cut. */
+    const pocketCutters = (rings: Ring[], floorTop: number, ceiling?: number): void => {
+      const open = ceiling === undefined;
+      const ft = open ? Math.max(0, Math.min(p.fillet, recessZ - floorTop - 0.5)) : 0; // top: convex, flares out
+      const fb = bottomRound((open ? recessZ : ceiling) - floorTop); // bottom: concave, insets in
+      // a well's slab ends just inside the pocket's, above that pocket's bottom round
+      const slabTop = open ? top + 1 : ceiling + bottomRound(recessZ - ceiling) + 0.01;
       for (const pk of s.keep(new CrossSection(rings, 'Positive')).decompose()) {
         s.keep(pk);
-        const own: Manifold[] = [slab(pk, floorTop + fb, top + 1)];
+        const own: Manifold[] = [slab(pk, floorTop + fb, slabTop)];
         /** A layer of the pocket offset by `delta` (largest part, outer contour only) from za to zb. */
         const ring = (delta: number, za: number, zb: number): void => {
           // simplified to 0.02 mm: a quarter of the time and half the triangles, no visible change
@@ -219,10 +230,19 @@ export function genbinManifold(
       }
     };
     const floorOf = (depth: number) => Math.max(floorMin(p), recessZ - depth);
-    const cuts = asCuts(pockets, p.depth).map((c) => ({ ring: ccw(c.ring), floorTop: floorOf(c.depth) }));
+    const cuts = asCuts(pockets, p.depth).map((c) => ({
+      ring: ccw(c.ring), floorTop: floorOf(c.depth), ceiling: c.below === undefined ? undefined : floorOf(c.below),
+    }));
     // pockets with the same floor are cut together, so overlapping ones get one round-over
-    for (const f of new Set(cuts.map((c) => c.floorTop))) {
-      pocketCutters(cuts.filter((c) => c.floorTop === f).map((c) => c.ring), f);
+    const open = cuts.filter((c) => c.ceiling === undefined);
+    for (const f of new Set(open.map((c) => c.floorTop))) {
+      pocketCutters(open.filter((c) => c.floorTop === f).map((c) => c.ring), f);
+    }
+    // and so are wells with the same floor in pockets of the same depth; one with no room under its pocket is left out
+    const wells = cuts.filter((c) => c.ceiling !== undefined && c.floorTop <= c.ceiling - WELL_MIN);
+    for (const key of new Set(wells.map((c) => `${c.floorTop}/${c.ceiling}`))) {
+      const group = wells.filter((c) => `${c.floorTop}/${c.ceiling}` === key);
+      pocketCutters(group.map((c) => c.ring), group[0]!.floorTop, group[0]!.ceiling);
     }
     const shell = lip ? s.keep(solid.subtract(lip)) : solid;
     let raw: Manifold;

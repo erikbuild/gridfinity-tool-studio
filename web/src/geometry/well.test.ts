@@ -1,10 +1,12 @@
 // ABOUTME: Tests for wells, the deeper spots in a pocket's floor: cleaning stored ones, their outline and picking.
 // ABOUTME: Also the moves, resizes and number edits the Outline pane makes to them.
-import { describe, expect, it } from 'vitest';
-import { signedArea, type Box2 } from './pocket';
+import type { ManifoldToplevel } from 'manifold-3d';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { initManifold } from './manifold';
+import { signedArea, type Box2, type Ring } from './pocket';
 import {
   cleanWell, cleanWells, deepenedWell, hitWell, inWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, wellGrips,
-  wellRing, wellRoom, type CircleWell, type RectWell, type Well,
+  wellInPocket, wellRing, wellRoom, type CircleWell, type RectWell, type Well,
 } from './well';
 
 const circle = (over: Partial<CircleWell> = {}): CircleWell => ({ kind: 'circle', x: 0, y: 0, d: 10, deeper: 2, ...over });
@@ -225,5 +227,43 @@ describe('wellRoom', () => {
   it('is nothing under a pocket already as deep as the bin allows', () => {
     expect(wellRoom(11.05, 12)).toBe(0);
     expect(wellRoom(11.05, 11.05)).toBe(0);
+  });
+});
+
+describe('wellInPocket', () => {
+  let m: ManifoldToplevel;
+  beforeAll(async () => {
+    m = await initManifold();
+  });
+  /** A 40 × 60 mm pocket centred on the origin. */
+  const pocket: Ring = [[-20, -30], [20, -30], [20, 30], [-20, 30]];
+  /** A U-shaped pocket: two arms 10 mm wide joined along the bottom, the gap between them 20 mm wide. */
+  const u: Ring = [[-20, -30], [20, -30], [20, 30], [10, 30], [10, -20], [-10, -20], [-10, 30], [-20, 30]];
+
+  it('is the whole well when the well is inside the pocket', () => {
+    const rings = wellInPocket(m, rect({ w: 10, h: 10 }), pocket);
+    expect(rings).toHaveLength(1);
+    expect(signedArea(rings[0]!)).toBeCloseTo(100, 6);
+    const round = wellInPocket(m, circle({ x: 3, y: -4 }), pocket);
+    expect(round).toHaveLength(1);
+    expect(signedArea(round[0]!)).toBeCloseTo(Math.abs(signedArea(wellRing(circle()))), 6);
+  });
+
+  it('is only the part inside when the well crosses the pocket\'s edge', () => {
+    const rings = wellInPocket(m, rect({ x: 20, y: 0, w: 10, h: 10 }), pocket);
+    expect(rings).toHaveLength(1);
+    expect(signedArea(rings[0]!)).toBeCloseTo(50, 6);
+    for (const [x] of rings[0]!) expect(x).toBeLessThanOrEqual(20 + 1e-9);
+  });
+
+  it('is nothing when the well is outside the pocket, or only grazes it', () => {
+    expect(wellInPocket(m, circle({ x: 60, y: 0 }), pocket)).toEqual([]);
+    expect(wellInPocket(m, rect({ x: 20.9995, y: 0, w: 2, h: 2 }), pocket)).toEqual([]);
+  });
+
+  it('is one piece per place the well meets the pocket', () => {
+    const rings = wellInPocket(m, rect({ x: 0, y: 10, w: 36, h: 6 }), u);
+    expect(rings).toHaveLength(2);
+    for (const ring of rings) expect(signedArea(ring)).toBeCloseTo(48, 6);
   });
 });
