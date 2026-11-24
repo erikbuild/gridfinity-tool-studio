@@ -98,3 +98,30 @@ describe('placement helpers', () => {
     expect(resolveLayout(parts, DEFAULTS)).toEqual(initialLayout(parts, DEFAULTS));
   });
 });
+
+describe('clampPlacement wells', () => {
+  const placed = initialLayout([part('p1', 0, 0, 0)], DEFAULTS).placements[0]!;
+
+  it('keeps a part\'s sound wells, within their limits', () => {
+    const c = clampPlacement({
+      ...placed,
+      wells: [{ kind: 'circle', x: 3, y: 4, d: 999, deeper: 2 }, { kind: 'rect', x: -1, y: 0, w: 12, h: 8, deeper: 0 }],
+    }, DEFAULTS);
+    expect(c.wells).toEqual([
+      { kind: 'circle', x: 3, y: 4, d: 200, deeper: 2 }, { kind: 'rect', x: -1, y: 0, w: 12, h: 8, deeper: 0.5 },
+    ]);
+  });
+
+  it('leaves wells out of a placement that has none, or none that is sound', () => {
+    expect('wells' in clampPlacement(placed, DEFAULTS)).toBe(false);
+    expect('wells' in clampPlacement({ ...placed, wells: [] }, DEFAULTS)).toBe(false);
+    const broken = { ...placed, wells: [{ kind: 'star' }, null, 7] } as unknown as typeof placed;
+    expect('wells' in clampPlacement(broken, DEFAULTS)).toBe(false);
+    expect('wells' in clampPlacement({ ...placed, wells: 'two' } as unknown as typeof placed, DEFAULTS)).toBe(false);
+  });
+
+  it('keeps at most twelve wells', () => {
+    const wells = Array.from({ length: 20 }, (_, i) => ({ kind: 'circle' as const, x: i, y: 0, d: 10, deeper: 2 }));
+    expect(clampPlacement({ ...placed, wells }, DEFAULTS).wells).toHaveLength(12);
+  });
+});

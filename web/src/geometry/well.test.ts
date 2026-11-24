@@ -1,0 +1,229 @@
+// ABOUTME: Tests for wells, the deeper spots in a pocket's floor: cleaning stored ones, their outline and picking.
+// ABOUTME: Also the moves, resizes and number edits the Outline pane makes to them.
+import { describe, expect, it } from 'vitest';
+import { signedArea, type Box2 } from './pocket';
+import {
+  cleanWell, cleanWells, deepenedWell, hitWell, inWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, wellGrips,
+  wellRing, wellRoom, type CircleWell, type RectWell, type Well,
+} from './well';
+
+const circle = (over: Partial<CircleWell> = {}): CircleWell => ({ kind: 'circle', x: 0, y: 0, d: 10, deeper: 2, ...over });
+const rect = (over: Partial<RectWell> = {}): RectWell => ({ kind: 'rect', x: 0, y: 0, w: 10, h: 6, deeper: 2, ...over });
+const BOX: Box2 = { xmin: -40, ymin: -100, xmax: 60, ymax: 100 };
+
+describe('cleanWell', () => {
+  it('keeps a sound circle and a sound rectangle as they are', () => {
+    expect(cleanWell(circle({ x: 3.5, y: -2 }))).toEqual(circle({ x: 3.5, y: -2 }));
+    expect(cleanWell(rect({ x: 1, y: 2, w: 12, h: 8, deeper: 4 }))).toEqual(rect({ x: 1, y: 2, w: 12, h: 8, deeper: 4 }));
+  });
+
+  it('brings sizes, depth and position within their limits', () => {
+    expect(cleanWell(circle({ d: 0.1 }))).toMatchObject({ d: 2 });
+    expect(cleanWell(rect({ w: 999, h: 0 }))).toMatchObject({ w: 200, h: 2 });
+    expect(cleanWell(circle({ deeper: 0 }))).toMatchObject({ deeper: 0.5 });
+    expect(cleanWell(circle({ deeper: 99 }))).toMatchObject({ deeper: 30 });
+    expect(cleanWell(circle({ x: 5000, y: -5000 }))).toMatchObject({ x: 1000, y: -1000 });
+  });
+
+  it('is null for anything that is not a well', () => {
+    expect(cleanWell(null)).toBeNull();
+    expect(cleanWell('circle')).toBeNull();
+    expect(cleanWell({ ...circle(), kind: 'star' })).toBeNull();
+    expect(cleanWell(circle({ x: NaN }))).toBeNull();
+    expect(cleanWell({ kind: 'rect', x: 0, y: 0, w: 10, deeper: 2 })).toBeNull();
+    expect(cleanWell({ kind: 'circle', x: 0, y: 0, d: '10', deeper: 2 })).toBeNull();
+  });
+
+  it('keeps only a well\'s own fields', () => {
+    expect(cleanWell({ ...circle(), w: 4, colour: 'red' })).toEqual(circle());
+    expect(cleanWell({ ...rect(), d: 4 })).toEqual(rect());
+  });
+});
+
+describe('cleanWells', () => {
+  it('is empty for anything that is not a list', () => {
+    expect(cleanWells(undefined)).toEqual([]);
+    expect(cleanWells('x')).toEqual([]);
+    expect(cleanWells({ 0: circle() })).toEqual([]);
+  });
+
+  it('drops the broken ones and keeps the rest in order', () => {
+    expect(cleanWells([circle({ x: 1 }), { kind: 'star' }, null, rect({ x: 2 })])).toEqual([circle({ x: 1 }), rect({ x: 2 })]);
+  });
+
+  it(`keeps at most ${MAX_WELLS}`, () => {
+    const many = Array.from({ length: 15 }, (_, i) => circle({ x: i }));
+    const kept = cleanWells(many);
+    expect(kept).toHaveLength(12);
+    expect(kept.at(-1)).toEqual(circle({ x: 11 }));
+  });
+});
+
+describe('wellRing', () => {
+  it('is a rectangle\'s four corners', () => {
+    expect(wellRing(rect({ x: 5, y: -3, w: 4, h: 2 }))).toEqual([[3, -4], [7, -4], [7, -2], [3, -2]]);
+  });
+
+  it('is a circle as 64 points on its rim, the first level with the centre', () => {
+    const ring = wellRing(circle({ x: 5, y: -3, d: 10 }));
+    expect(ring).toHaveLength(64);
+    expect(ring[0]![0]).toBeCloseTo(10, 9);
+    expect(ring[0]![1]).toBeCloseTo(-3, 9);
+    for (const [x, y] of ring) expect(Math.hypot(x - 5, y + 3)).toBeCloseTo(5, 9);
+    expect(Math.abs(signedArea(ring)) / (Math.PI * 25)).toBeGreaterThan(0.995);
+    expect(Math.abs(signedArea(ring))).toBeLessThan(Math.PI * 25);
+  });
+});
+
+describe('inWell', () => {
+  it.each<[string, Well, [number, number]]>([
+    ['circle', circle({ x: 5, y: 5 }), [10.1, 5]],
+    ['rectangle', rect({ x: 5, y: 5 }), [10.1, 5]],
+    ['rectangle, above', rect({ x: 5, y: 5 }), [5, 1.9]],
+  ])('%s: its centre is in, a point just past its edge is out, and in again with some reach', (_name, w, out) => {
+    expect(inWell(w, [5, 5])).toBe(true);
+    expect(inWell(w, out)).toBe(false);
+    expect(inWell(w, out, 0.2)).toBe(true);
+  });
+
+  it('a circle\'s corner of its bounding box is outside it', () => {
+    expect(inWell(circle(), [4.5, 4.5])).toBe(false);
+    expect(inWell(rect({ w: 10, h: 10 }), [4.5, 4.5])).toBe(true);
+  });
+});
+
+describe('wellGrips', () => {
+  it('are a rectangle\'s corners', () => {
+    expect(wellGrips(rect({ x: 5, y: -3, w: 4, h: 2 }))).toEqual([[3, -4], [7, -4], [7, -2], [3, -2]]);
+  });
+
+  it('are the four ends of a circle\'s level and upright diameters', () => {
+    expect(wellGrips(circle({ x: 5, y: -3, d: 10 }))).toEqual([[10, -3], [5, 2], [0, -3], [5, -8]]);
+  });
+});
+
+describe('resizeWell', () => {
+  it('moves a rectangle\'s dragged corner and keeps the opposite one where it is', () => {
+    expect(resizeWell(rect(), 2, [9, 5])).toEqual(rect({ x: 2, y: 1, w: 14, h: 8 }));
+    expect(resizeWell(rect(), 0, [-9, -5])).toEqual(rect({ x: -2, y: -1, w: 14, h: 8 }));
+  });
+
+  it('spans from the fixed corner to the pointer when dragged past it', () => {
+    // grip 2 is (5, 3); its opposite corner (-5, -3) stays
+    expect(resizeWell(rect(), 2, [-9, -7])).toEqual(rect({ x: -7, y: -5, w: 4, h: 4 }));
+  });
+
+  it('never makes a rectangle smaller than the least size, and still keeps the fixed corner', () => {
+    const w = resizeWell(rect(), 2, [-5, -3]) as RectWell;
+    expect([w.w, w.h]).toEqual([2, 2]);
+    expect(wellGrips(w)).toContainEqual([-5, -3]);
+  });
+
+  it('gives a circle the diameter that reaches the pointer, about the same centre', () => {
+    for (const grip of [0, 1, 2, 3]) {
+      expect(resizeWell(circle({ x: 5, y: 5 }), grip, [5, 12])).toEqual(circle({ x: 5, y: 5, d: 14 }));
+    }
+    expect(resizeWell(circle({ x: 5, y: 5 }), 0, [5, 5])).toEqual(circle({ x: 5, y: 5, d: 2 }));
+    expect(resizeWell(circle(), 0, [500, 0])).toEqual(circle({ d: 200 }));
+  });
+
+  it('rounds sizes to a hundredth of a millimetre, with the fixed corner still exactly where it was', () => {
+    expect(resizeWell(circle(), 0, [3.14159, 0])).toEqual(circle({ d: 6.28 }));
+    const w = resizeWell(rect(), 2, [5.123456, 3.987654]);
+    expect(w).toEqual(rect({ x: 0.06, y: 0.495, w: 10.12, h: 6.99 }));
+    expect(wellGrips(w)[0]![0]).toBeCloseTo(-5, 9);
+    expect(wellGrips(w)[0]![1]).toBeCloseTo(-3, 9);
+  });
+});
+
+describe('moveWell', () => {
+  it('puts the centre where it is told', () => {
+    expect(moveWell(circle(), [12.3456, -7.8914], BOX)).toEqual(circle({ x: 12.346, y: -7.891 }));
+    expect(moveWell(rect(), [1, 2], BOX)).toEqual(rect({ x: 1, y: 2 }));
+  });
+
+  it('keeps the centre inside the box', () => {
+    expect(moveWell(circle(), [500, 0], BOX)).toEqual(circle({ x: 60, y: 0 }));
+    expect(moveWell(circle(), [-500, -500], BOX)).toEqual(circle({ x: -40, y: -100 }));
+  });
+});
+
+describe('sizedWell and deepenedWell', () => {
+  it('set a circle\'s diameter and a rectangle\'s width and length', () => {
+    expect(sizedWell(circle(), 8)).toEqual(circle({ d: 8 }));
+    expect(sizedWell(rect(), 16, 9)).toEqual(rect({ w: 16, h: 9 }));
+    expect(sizedWell(rect(), 16)).toEqual(rect({ w: 16, h: 6 }));
+  });
+
+  it('keep sizes and depth within their limits', () => {
+    expect(sizedWell(circle(), 999)).toEqual(circle({ d: 200 }));
+    expect(sizedWell(rect(), 0, 0.5)).toEqual(rect({ w: 2, h: 2 }));
+    expect(deepenedWell(circle(), 4)).toEqual(circle({ deeper: 4 }));
+    expect(deepenedWell(circle(), 0)).toEqual(circle({ deeper: 0.5 }));
+    expect(deepenedWell(rect(), 99)).toEqual(rect({ deeper: 30 }));
+  });
+
+  it('leave a size or depth alone when given something that is not a number', () => {
+    expect(sizedWell(circle(), NaN)).toEqual(circle());
+    expect(sizedWell(rect(), NaN, 9)).toEqual(rect({ h: 9 }));
+    expect(deepenedWell(circle(), NaN)).toEqual(circle());
+  });
+});
+
+describe('newWell', () => {
+  it('is a 10 mm circle or a 12 × 8 mm rectangle, 2 mm deeper, where it is asked for', () => {
+    expect(newWell('circle', [3, 4], BOX, [])).toEqual({ kind: 'circle', x: 3, y: 4, d: 10, deeper: 2 });
+    expect(newWell('rect', [3, 4], BOX, [])).toEqual({ kind: 'rect', x: 3, y: 4, w: 12, h: 8, deeper: 2 });
+  });
+
+  it('steps aside from wells already centred there, so none hides another', () => {
+    const first = newWell('circle', [3, 4], BOX, []);
+    const second = newWell('rect', [3, 4], BOX, [first]);
+    const third = newWell('circle', [3, 4], BOX, [first, second]);
+    expect([second.x, second.y]).toEqual([6, 7]);
+    expect([third.x, third.y]).toEqual([9, 10]);
+  });
+
+  it('stays inside the box', () => {
+    expect(newWell('circle', [500, -500], BOX, [])).toMatchObject({ x: 60, y: -100 });
+  });
+});
+
+describe('hitWell', () => {
+  const wells: Well[] = [circle({ x: 0, y: 0, d: 20 }), rect({ x: 8, y: 0, w: 10, h: 10 })];
+
+  it('hits the later of two wells that overlap under the point', () => {
+    expect(hitWell(wells, [6, 0], null, 0.5)).toEqual({ i: 1, grip: null });
+    expect(hitWell(wells, [-6, 0], null, 0.5)).toEqual({ i: 0, grip: null });
+  });
+
+  it('hits the selected well\'s grip before any well\'s body', () => {
+    // the circle's first grip (10, 0) lies inside the rectangle
+    expect(hitWell(wells, [10.2, 0.1], 0, 0.5)).toEqual({ i: 0, grip: 0 });
+    expect(hitWell(wells, [10.2, 0.1], null, 0.5)).toEqual({ i: 1, grip: null });
+  });
+
+  it('takes the nearest grip when two are within reach', () => {
+    const small = [rect({ w: 2, h: 2 })];
+    expect(hitWell(small, [0.9, 0.9], 0, 3)).toEqual({ i: 0, grip: 2 });
+    expect(hitWell(small, [-0.9, 0.9], 0, 3)).toEqual({ i: 0, grip: 3 });
+  });
+
+  it('is null where there is no well, and for a selection that is not in the list', () => {
+    expect(hitWell(wells, [50, 50], null, 0.5)).toBeNull();
+    expect(hitWell(wells, [50, 50], 7, 0.5)).toBeNull();
+    expect(hitWell([], [0, 0], null, 0.5)).toBeNull();
+  });
+});
+
+describe('wellRoom', () => {
+  it('is what the bin\'s deepest pocket leaves under this one', () => {
+    expect(wellRoom(11.05, 10)).toBeCloseTo(1.05, 9);
+    expect(wellRoom(25.05, 10)).toBeCloseTo(15.05, 9);
+  });
+
+  it('is nothing under a pocket already as deep as the bin allows', () => {
+    expect(wellRoom(11.05, 12)).toBe(0);
+    expect(wellRoom(11.05, 11.05)).toBe(0);
+  });
+});

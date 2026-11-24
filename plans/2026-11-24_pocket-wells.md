@@ -63,7 +63,7 @@
 - Comments and names describe what the code does now. No "new", "old", "improved", and no notes about what changed.
 - User-facing text is sentence case. The plus on the add buttons is `+`, the multiplication sign `×`.
 - `WELL_SIZE = [2, 200]`, `WELL_DEEPER = [0.5, 30]`, `MAX_WELLS = 12`. A circle is drawn and cut with `CIRCULAR_SEGMENTS` (64) sides.
-- Well numbers made by an edit are rounded to 0.01 mm.
+- An edit rounds a well's sizes and depth to 0.01 mm and its position to 0.001 mm (half a size is then exact, so a resized rectangle's fixed corner does not creep).
 - Existing single-pocket bins must come out bit-identical (the parity tests in `bin.test.ts` stay green untouched).
 - Keep the UI consistent with `docs/design-spec.md` and update its §3.18.
 - Do not touch `src/gts/` or `tests/fixtures/`.
@@ -145,7 +145,7 @@ Decisions the signatures leave open:
 - `inWell`: inside the shape grown by `reach` (default 0).
 - `hitWell`: the selected well's nearest grip within `reach` first (`grip` its index); else the last well in the list that `inWell(w, at, reach)` (`grip: null`); else null.
 - `wellRoom`: `max(0, maxDepth − depth)`.
-- Every edit rounds the numbers it changes to 0.01 mm.
+- Every edit rounds the sizes and depth it changes to 0.01 mm and the position to 0.001 mm.
 - `clampPlacement`: `wells` present only when `cleanWells(pl.wells)` is non-empty.
 
 - [ ] **Step 1: Write the failing tests** in `web/src/geometry/well.test.ts`:

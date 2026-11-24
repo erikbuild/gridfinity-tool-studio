@@ -1,0 +1,188 @@
+// ABOUTME: Wells: deeper spots in a pocket's floor, each a circle or an upright rectangle in its part's frame (mm).
+// ABOUTME: Their outline, the limits they are kept within, picking, and the edits the Outline pane makes to them.
+import { clamp } from '../params';
+import { CIRCULAR_SEGMENTS } from './constants';
+import type { Box2, Ring, Vec2 } from './pocket';
+
+export interface CircleWell {
+  kind: 'circle';
+  x: number;
+  y: number;
+  /** Diameter. */
+  d: number;
+  deeper: number;
+}
+
+export interface RectWell {
+  kind: 'rect';
+  x: number;
+  y: number;
+  /** Width (along x) and length (along y). */
+  w: number;
+  h: number;
+  deeper: number;
+}
+
+/** A deeper spot in a part's pocket floor: centred on (`x`, `y`) in the part's frame, cut `deeper` mm below the
+ * pocket's floor. */
+export type Well = CircleWell | RectWell;
+
+/** Least and greatest diameter or side, and least and greatest depth below the pocket's floor (mm). */
+export const WELL_SIZE: readonly [number, number] = [2, 200];
+export const WELL_DEEPER: readonly [number, number] = [0.5, 30];
+/** Most wells one part keeps. */
+export const MAX_WELLS = 12;
+/** A well's centre is kept this close to its part's origin (mm). */
+const REACH = 1000;
+/** The size and depth a well starts with. */
+const START = { d: 10, w: 12, h: 8, deeper: 2 };
+/** A well added where another is centred (within `SAME` mm) steps this far right and down. */
+const SAME = 1;
+const ASIDE = 3;
+
+const size = (v: number) => clamp(v, WELL_SIZE[0], WELL_SIZE[1]);
+const depth = (v: number) => clamp(v, WELL_DEEPER[0], WELL_DEEPER[1]);
+/** Sizes and depths are kept to 0.01 mm, positions to 0.001 mm (so half a size is exact). */
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** `v` as a well with its sizes, depth and position within their limits; null when it is not a well. */
+export function cleanWell(v: unknown): Well | null {
+  if (!v || typeof v !== 'object') {
+    return null;
+  }
+  const q = v as Record<string, unknown>;
+  if (!isNum(q.x) || !isNum(q.y) || !isNum(q.deeper)) {
+    return null;
+  }
+  const at = { x: clamp(q.x, -REACH, REACH), y: clamp(q.y, -REACH, REACH) };
+  if (q.kind === 'circle' && isNum(q.d)) {
+    return { kind: 'circle', ...at, d: size(q.d), deeper: depth(q.deeper) };
+  }
+  if (q.kind === 'rect' && isNum(q.w) && isNum(q.h)) {
+    return { kind: 'rect', ...at, w: size(q.w), h: size(q.h), deeper: depth(q.deeper) };
+  }
+  return null;
+}
+
+/** The sound wells in `v`, at most MAX_WELLS of them. */
+export function cleanWells(v: unknown): Well[] {
+  if (!Array.isArray(v)) {
+    return [];
+  }
+  return v.flatMap((q) => cleanWell(q) ?? []).slice(0, MAX_WELLS);
+}
+
+/** Half a well's extent along x and y. */
+function half(w: Well): Vec2 {
+  return w.kind === 'circle' ? [w.d / 2, w.d / 2] : [w.w / 2, w.h / 2];
+}
+
+/** The corners of a well's bounding box, in the order (−,−), (+,−), (+,+), (−,+). */
+const SIGNS: readonly Vec2[] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+
+/** A well's outline: a rectangle's corners, or a circle as CIRCULAR_SEGMENTS points from the one level with its
+ * centre. */
+export function wellRing(w: Well): Ring {
+  const [hx, hy] = half(w);
+  if (w.kind === 'rect') {
+    return SIGNS.map(([sx, sy]): Vec2 => [w.x + sx * hx, w.y + sy * hy]);
+  }
+  return Array.from({ length: CIRCULAR_SEGMENTS }, (_, i): Vec2 => {
+    const t = (2 * Math.PI * i) / CIRCULAR_SEGMENTS;
+    return [w.x + hx * Math.cos(t), w.y + hx * Math.sin(t)];
+  });
+}
+
+/** Whether `at` is inside the well grown by `reach`. */
+export function inWell(w: Well, at: Vec2, reach = 0): boolean {
+  const [hx, hy] = half(w);
+  const dx = at[0] - w.x, dy = at[1] - w.y;
+  return w.kind === 'circle' ? Math.hypot(dx, dy) <= hx + reach : Math.abs(dx) <= hx + reach && Math.abs(dy) <= hy + reach;
+}
+
+/** The points a well is resized by: a rectangle's corners, or the four ends of a circle's level and upright
+ * diameters. */
+export function wellGrips(w: Well): Vec2[] {
+  if (w.kind === 'rect') {
+    return wellRing(w);
+  }
+  const r = w.d / 2;
+  return [[w.x + r, w.y], [w.x, w.y + r], [w.x - r, w.y], [w.x, w.y - r]];
+}
+
+/** `w` resized by dragging grip `grip` to `to`. A rectangle keeps the corner opposite the grip where it is and
+ * spans from it to `to`; a circle keeps its centre and reaches `to`. */
+export function resizeWell(w: Well, grip: number, to: Vec2): Well {
+  if (w.kind === 'circle') {
+    return { ...w, d: r2(size(2 * Math.hypot(to[0] - w.x, to[1] - w.y))) };
+  }
+  const [sx, sy] = SIGNS[grip] ?? SIGNS[0]!;
+  const ox = w.x - (sx * w.w) / 2, oy = w.y - (sy * w.h) / 2;
+  const nw = r2(size(Math.abs(to[0] - ox))), nh = r2(size(Math.abs(to[1] - oy)));
+  return { ...w, w: nw, h: nh, x: r3(ox + ((to[0] >= ox ? 1 : -1) * nw) / 2), y: r3(oy + ((to[1] >= oy ? 1 : -1) * nh) / 2) };
+}
+
+/** `w` with its centre at `to`, kept inside `within`. */
+export function moveWell(w: Well, to: Vec2, within: Box2): Well {
+  return { ...w, x: r3(clamp(to[0], within.xmin, within.xmax)), y: r3(clamp(to[1], within.ymin, within.ymax)) };
+}
+
+/** `w` with a circle's diameter `a`, or a rectangle's width `a` and length `b`. A value that is not a number
+ * leaves that size as it was. */
+export function sizedWell(w: Well, a: number, b?: number): Well {
+  const next = (v: number | undefined, was: number) => (isNum(v) ? r2(size(v)) : was);
+  return w.kind === 'circle' ? { ...w, d: next(a, w.d) } : { ...w, w: next(a, w.w), h: next(b, w.h) };
+}
+
+/** `w` cut `deeper` mm below the pocket's floor; left as it was when that is not a number. */
+export function deepenedWell(w: Well, deeper: number): Well {
+  return isNum(deeper) ? { ...w, deeper: r2(depth(deeper)) } : w;
+}
+
+/** A well of `kind` at its starting size, centred on `at` inside `within`. Where one of `others` is already
+ * centred it steps aside, so no well hides another. */
+export function newWell(kind: Well['kind'], at: Vec2, within: Box2, others: readonly Well[]): Well {
+  let [x, y] = at;
+  for (let n = 0; n <= others.length && others.some((o) => Math.hypot(o.x - x, o.y - y) < SAME); n++) {
+    x += ASIDE;
+    y += ASIDE;
+  }
+  const w: Well = kind === 'circle' ? { kind, x, y, d: START.d, deeper: START.deeper }
+    : { kind, x, y, w: START.w, h: START.h, deeper: START.deeper };
+  return moveWell(w, [x, y], within);
+}
+
+/** What is under `at`: the selected well's nearest grip within `reach` (`grip` its index), else the last of
+ * `wells` that `at` is inside or within `reach` of (`grip` null). */
+export function hitWell(
+  wells: readonly Well[], at: Vec2, selected: number | null, reach: number,
+): { i: number; grip: number | null } | null {
+  const sel = selected === null ? undefined : wells[selected];
+  if (sel && selected !== null) {
+    let best = -1, bestD = reach;
+    wellGrips(sel).forEach((g, k) => {
+      const d = Math.hypot(g[0] - at[0], g[1] - at[1]);
+      if (d <= bestD) {
+        bestD = d;
+        best = k;
+      }
+    });
+    if (best >= 0) {
+      return { i: selected, grip: best };
+    }
+  }
+  for (let i = wells.length - 1; i >= 0; i--) {
+    if (inWell(wells[i]!, at, reach)) {
+      return { i, grip: null };
+    }
+  }
+  return null;
+}
+
+/** How much deeper than a pocket `depth` mm deep a well in it can be cut, in a bin whose deepest pocket is
+ * `maxDepth` mm. */
+export function wellRoom(maxDepth: number, depth: number): number {
+  return Math.max(0, maxDepth - depth);
+}
