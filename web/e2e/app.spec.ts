@@ -347,6 +347,28 @@ const lastLayout = (page: Page) => page.evaluate(() => (window as unknown as { o
 const lastBuild = (page: Page) => page.evaluate(() => (window as unknown as { builds: SentLayout[] }).builds.at(-1) ?? null);
 const sentPlacement = async (page: Page) => (await lastLayout(page))?.placements[0];
 
+test('a part laid out in a bin too short for a pocket is cut to the Depth shown once the bin is taller', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  await setSlider(page, 'u', 1);
+  await expect(page.locator('#depthNote')).toHaveText(/too short for a pocket/);
+  await expect(page.locator('#depthV')).toHaveText('0');
+  // the slider keeps its least depth, and its top is not under it
+  await expect(page.locator('#depth')).toHaveValue('3');
+  await expect(page.locator('#depth')).toHaveAttribute('max', '3');
+  await expect(page.locator('#bdim')).toHaveText(/×7 mm$/);
+  // turning the part gives the tool a layout of its own, with the depth its 1U outline was made for
+  await setSlider(page, 'rot', 30);
+  await page.locator('#rot').dispatchEvent('change');
+  await expect.poll(async () => (await sentPlacement(page))?.rot).toBe(30);
+  await setSlider(page, 'u', 3);
+  await expect(page.locator('#exp')).toHaveText(/Export STL/, { timeout: 60_000 });
+  await expect(page.locator('#depthV')).toHaveText('3');
+  expect((await lastBuild(page))?.placements[0]?.depth).toBe(3);
+  expect(errors).toEqual([]);
+});
+
 /** Click around the middle of the layout until a part is hit; returns that point (page px). */
 async function grabPart(page: Page): Promise<{ x: number; y: number }> {
   const box = (await page.locator('#plan').boundingBox())!;

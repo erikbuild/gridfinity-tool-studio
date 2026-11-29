@@ -795,15 +795,15 @@ function setMixed(el: HTMLInputElement, on: boolean): void {
 /** "1", "1 and 2", "1, 2 and 3". */
 const andList = (ns: number[]) => (ns.length < 2 ? String(ns[0] ?? '') : `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
 /** Depth slider: capped to the deepest pocket the current height allows, showing the depth that will be cut
- * (or "Mixed"); for kits with several parts the note lists the depth each part was cut to. */
+ * (or "Mixed"); for kits with several parts the note lists the depth each part was cut to. A bin with less
+ * room than the slider's least depth leaves the slider there, so the depth a part is given is one it can show. */
 function syncDepth(): void {
   const el = input('depth');
   const p = state();
   const u = p.u;
   const deepest = maxDepth(u, p);
-  const min = Math.min(3, deepest);
-  el.min = String(min);
-  el.max = String(min + Math.ceil((deepest - min) / 0.5) * 0.5); // step-aligned, so the slider can reach `deepest`
+  const min = +el.min;
+  el.max = String(min + Math.ceil(Math.max(0, deepest - min) / 0.5) * 0.5); // step-aligned, so the slider can reach `deepest`
   el.disabled = deepest <= 0;
   el.value = String(Math.min(+el.value, +el.max));
   $('depthV').textContent = isMixed(el) ? 'Mixed' : trim(Math.min(+el.value, deepest));
