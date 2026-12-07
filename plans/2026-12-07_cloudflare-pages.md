@@ -27,11 +27,15 @@ file.
 
 1. Erik signs in once: `npx wrangler login` (browser sign-in to his Cloudflare account).
 2. Create the project:
-   `npx wrangler pages project create gridfinity-studio --production-branch main`
+   `npx wrangler pages project create gridfinity-studio --production-branch main --force`
+   Without `--force`, Wrangler 4.171.1 hands the command to Workers (`wrangler deploy`), which failed with
+   "Missing entry-point" and created nothing (its log shows one GET and no writes). With `--force` the
+   project was made on Pages at `https://gridfinity-studio-98z.pages.dev/` (the plain name was taken).
+   Wrangler then said that later commands for an existing Pages project go to Pages without the flag.
 3. From a clean `main` in `web/`: `npm run build && find dist -size +25M` (must print nothing), then
    `npx wrangler pages deploy dist --project-name gridfinity-studio --branch main`.
-   CONTRIBUTING adds `--force` to this command; Wrangler 4.171.1 does not list that flag, so the first
-   deploy is tried without it and its output checked for a Pages (not Workers) deployment.
+   This went to Pages without `--force`: it uploaded 34 files plus `_headers` and made production
+   deployment `7294044f` from `ef5d3ce`.
 4. Erik adds the domain in the dashboard: Workers & Pages → gridfinity-studio → Custom domains → Set up a
    custom domain → `gridfinity-studio.erik.build`. Cloudflare adds the DNS record because the zone is on
    the same account. Wrangler has no command for a Pages custom domain.
@@ -44,11 +48,19 @@ file.
 so the live check failed against any deployment. Seen failing (Expected: 4, Received: 2) and then passing
 against `wrangler pages dev dist`, which applies the production `_headers`.
 
+## Seen once, cause unknown
+
+The first run of the headers and preset checks against `gridfinity-studio-98z.pages.dev`, about a minute
+after the first deploy, failed both: the headers request, and the demo tool count after the page loaded.
+curl had just shown the right headers. The failure details were not kept. The next four runs of both
+checks passed. A guess, not confirmed: the production address briefly served something other than the
+deployment right after the first deploy.
+
 ## Tasks
 
 - [x] Push `main` to the fork.
 - [x] Fix the demo tool count in `web/e2e/live.spec.ts`.
-- [ ] Erik signs in to Wrangler.
-- [ ] Create the project and deploy `main`.
+- [x] Erik signs in to Wrangler.
+- [x] Create the project and deploy `main`.
 - [ ] Erik adds the custom domain.
 - [ ] Live check against `https://gridfinity-studio.erik.build/`.
