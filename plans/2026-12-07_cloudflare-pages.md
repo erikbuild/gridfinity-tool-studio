@@ -62,5 +62,7 @@ deployment right after the first deploy.
 - [x] Fix the demo tool count in `web/e2e/live.spec.ts`.
 - [x] Erik signs in to Wrangler.
 - [x] Create the project and deploy `main`.
-- [ ] Erik adds the custom domain.
-- [ ] Live check against `https://gridfinity-studio.erik.build/`.
+- [x] Erik adds the custom domain.
+- [x] Live check against `https://gridfinity-studio.erik.build/`: all 3 tests passed (headers, preset build and
+      STL export, JPEG and HEIC uploads with the real model). Hosts contacted: the site, `cdn.jsdelivr.net`,
+      `huggingface.co` and `us.aws.cdn.hf.co`.
