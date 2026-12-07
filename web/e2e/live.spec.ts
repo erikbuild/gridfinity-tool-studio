@@ -26,7 +26,7 @@ function problems(page: Page): string[] {
 
 async function open(page: Page): Promise<void> {
   await page.goto('./');
-  await expect(page.locator('#tool > option')).toHaveCount(4);
+  await expect(page.locator('#tool > option')).toHaveCount(2);
   await expect(page.locator('.trace')).toHaveClass(/ready/);
   await expect(page.locator('#exp')).toBeEnabled({ timeout: 90_000 });
   await expect(page.locator('#exp')).toHaveText(/Export STL/);
