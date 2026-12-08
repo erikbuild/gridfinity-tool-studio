@@ -5,8 +5,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { initManifold } from './manifold';
 import { signedArea, type Box2, type Ring } from './pocket';
 import {
-  cleanWell, cleanWells, deepenedWell, hitWell, inWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, wellGrips,
-  wellInPocket, wellRing, wellRoom, type CircleWell, type RectWell, type Well,
+  cleanWell, cleanWells, deepenedWell, hitWell, inWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, throughWell,
+  wellGrips, wellInPocket, wellRing, wellRoom, type CircleWell, type RectWell, type Well,
 } from './well';
 
 const circle = (over: Partial<CircleWell> = {}): CircleWell => ({ kind: 'circle', x: 0, y: 0, d: 10, deeper: 2, ...over });
@@ -39,6 +39,14 @@ describe('cleanWell', () => {
   it('keeps only a well\'s own fields', () => {
     expect(cleanWell({ ...circle(), w: 4, colour: 'red' })).toEqual(circle());
     expect(cleanWell({ ...rect(), d: 4 })).toEqual(rect());
+  });
+
+  it('keeps a well cut through the base as one, and takes anything but true as not', () => {
+    expect(cleanWell(circle({ through: true }))).toEqual(circle({ through: true }));
+    expect(cleanWell(rect({ through: true, deeper: 4 }))).toEqual(rect({ through: true, deeper: 4 }));
+    expect(cleanWell({ ...circle(), through: false })).toEqual(circle());
+    expect(cleanWell({ ...rect(), through: 'yes' })).toEqual(rect());
+    expect('through' in cleanWell({ ...circle(), through: 1 })!).toBe(false);
   });
 });
 
@@ -169,6 +177,24 @@ describe('sizedWell and deepenedWell', () => {
     expect(sizedWell(circle(), NaN)).toEqual(circle());
     expect(sizedWell(rect(), NaN, 9)).toEqual(rect({ h: 9 }));
     expect(deepenedWell(circle(), NaN)).toEqual(circle());
+  });
+});
+
+describe('throughWell', () => {
+  it('cuts a well through the base, and keeps its depth for when it is not', () => {
+    expect(throughWell(circle({ deeper: 4 }), true)).toEqual(circle({ deeper: 4, through: true }));
+    expect(throughWell(rect({ deeper: 3 }), true)).toEqual(rect({ deeper: 3, through: true }));
+  });
+
+  it('gives a well its own floor again, as deep as it was', () => {
+    const back = throughWell(circle({ deeper: 4, through: true }), false);
+    expect(back).toEqual(circle({ deeper: 4 }));
+    expect('through' in back).toBe(false);
+  });
+
+  it('leaves a well as it is when told what it already is', () => {
+    expect(throughWell(circle({ through: true }), true)).toEqual(circle({ through: true }));
+    expect('through' in throughWell(rect(), false)).toBe(false);
   });
 });
 

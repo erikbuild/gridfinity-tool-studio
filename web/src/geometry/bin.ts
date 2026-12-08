@@ -29,6 +29,8 @@ const HOLE_SEGMENTS = 48;
 const SIMPLIFY_TOL = 1e-3;
 /** A well is cut only when its floor is at least this far (mm) under the floor of the pocket it is in. */
 const WELL_MIN = 0.05;
+/** A well cut through the base runs this far (mm) past the bin's underside, so its opening there is clean. */
+const THROUGH_PAST = 1;
 
 export interface BinParams {
   /** Height in 7 mm units. */
@@ -92,6 +94,9 @@ export interface PocketCut {
   /** Set for a well in the floor of a pocket this deep (mm): the cut has no round-overs, so it keeps its full
    * size down to a flat floor, and it only removes what lies below the pocket's floor. */
   below?: number;
+  /** For a well: cut from that pocket's floor out of the bin's underside, whatever its `depth` and the bin's
+   * lowest floor. */
+  through?: boolean;
 }
 
 /** Pockets as given to genbin: one ring or several (all at `p.depth`), or cuts with their own depths. */
@@ -191,7 +196,8 @@ export function genbinManifold(
     const bottomRound = (height: number) => Math.max(0, Math.min(p.bfillet, height - 0.5));
     /** Cutters for the pockets `rings` with their floor at `floorTop`, one per pocket: a slab down to the floor
      * and its round-over layers. With `ceiling`, they are wells in a pocket whose floor is there: no round-overs,
-     * and a slab that only reaches up into that pocket's own cut. */
+     * and a slab that only reaches up into that pocket's own cut. A floor at the bin's underside is none: the slab
+     * runs out past it. */
     const pocketCutters = (rings: Ring[], floorTop: number, ceiling?: number): void => {
       const open = ceiling === undefined;
       const ft = open ? Math.max(0, Math.min(p.fillet, recessZ - floorTop - 0.5)) : 0; // top: convex, flares out
@@ -200,7 +206,7 @@ export function genbinManifold(
       const slabTop = open ? top + 1 : ceiling + bottomRound(recessZ - ceiling) + 0.01;
       for (const pk of s.keep(new CrossSection(rings, 'Positive')).decompose()) {
         s.keep(pk);
-        const own: Manifold[] = [slab(pk, floorTop + fb, slabTop)];
+        const own: Manifold[] = [slab(pk, floorTop > 0 ? floorTop + fb : -THROUGH_PAST, slabTop)];
         /** A layer of the pocket offset by `delta` (largest part, outer contour only) from za to zb. */
         const ring = (delta: number, za: number, zb: number): void => {
           // simplified to 0.02 mm: a quarter of the time and half the triangles, no visible change
@@ -231,7 +237,8 @@ export function genbinManifold(
     };
     const floorOf = (depth: number) => Math.max(floorMin(p), recessZ - depth);
     const cuts = asCuts(pockets, p.depth).map((c) => ({
-      ring: ccw(c.ring), floorTop: floorOf(c.depth), ceiling: c.below === undefined ? undefined : floorOf(c.below),
+      ring: ccw(c.ring), floorTop: c.through && c.below !== undefined ? 0 : floorOf(c.depth),
+      ceiling: c.below === undefined ? undefined : floorOf(c.below),
     }));
     // pockets with the same floor are cut together, so overlapping ones get one round-over
     const open = cuts.filter((c) => c.ceiling === undefined);

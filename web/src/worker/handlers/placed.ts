@@ -94,12 +94,12 @@ const WELL_WALL = LIP_INSET + MIN_WALL;
 
 /** The visible parts' wells as cuts where they lie in `bin`: of each well the pieces inside its part's pocket
  * and inside the bin's walls (a pocket can stick out of a locked bin), cut from that pocket's floor down by the
- * well's own `deeper`. */
+ * well's own `deeper`, or through the bin's base. */
 export function wellCuts(m: ManifoldToplevel, kit: PlacedKit, { nx, ny, shift }: Pick<BinLayout, 'nx' | 'ny' | 'shift'>): PocketCut[] {
   const hx = binSize(nx) / 2 - WELL_WALL, hy = binSize(ny) / 2 - WELL_WALL;
   const interior: Ring = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]];
   return kit.visible.flatMap(({ placement: pl, pocket }) => (pl.wells ?? []).flatMap((w) =>
     wellInPocket(m, w, pocket)
       .flatMap((ring) => ringsInside(m, moved(placeRing(ring, pl), shift), interior))
-      .map((ring): PocketCut => ({ ring, depth: pl.depth + w.deeper, below: pl.depth }))));
+      .map((ring): PocketCut => ({ ring, depth: pl.depth + w.deeper, below: pl.depth, through: !!w.through }))));
 }

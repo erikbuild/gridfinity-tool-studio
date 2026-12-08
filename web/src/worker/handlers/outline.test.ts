@@ -431,6 +431,36 @@ describe('wells in the build', () => {
     expect(Math.abs(volume(plain) - volume(welled) - DISC * 1.05)).toBeLessThan(1);
   });
 
+  it('cuts a through well from the pocket\'s floor out of the bin\'s underside', async () => {
+    const [x, y] = slotMiddle((await outline(params, deps)).parts[0]!.pocket);
+    const plain = await build(params, deps, one());
+    const holed = await build(params, deps, one([{ kind: 'circle', x, y, d: 10, deeper: 3, through: true }]));
+    // the floor of a 10 mm pocket at 5U is 20.6 mm up; the feet under it (4.75 mm) have gaps between them
+    const cut = volume(plain) - volume(holed);
+    expect(cut).toBeGreaterThan(DISC * (20.6 - 4.75) - 1);
+    expect(cut).toBeLessThan(DISC * 20.6 + 1);
+    expect([holed.nx, holed.ny]).toEqual([plain.nx, plain.ny]);
+    expect(holed.effectiveDepths).toEqual([10]);
+    const zs = Array.from({ length: holed.positions.length / 3 }, (_, i) => holed.positions[i * 3 + 2]!);
+    expect(Math.min(...zs)).toBeCloseTo(0, 6);
+    expect(liveObjects()).toBe(0);
+  });
+
+  it('cuts a through well under a pocket as deep as the bin allows, where a well with a floor is not cut', async () => {
+    // 3U: 11.05 mm at most, and the pocket takes all of it
+    const low = { ...params, u: 3 };
+    const full: Layout = { placements: [{ part: 'p1', x: 0, y: 0, rot: 0, ...own, depth: 11.05 }] };
+    const withWell = (w: Well): Layout => ({ placements: [{ ...full.placements[0]!, wells: [w] }] });
+    const [x, y] = slotMiddle((await outline(low, deps, full)).parts[0]!.pocket);
+    const plain = volume(await build(low, deps, full));
+    const floored = volume(await build(low, deps, withWell({ kind: 'circle', x, y, d: 10, deeper: 3 })));
+    const holed = volume(await build(low, deps, withWell({ kind: 'circle', x, y, d: 10, deeper: 3, through: true })));
+    expect(Math.abs(plain - floored)).toBeLessThan(1e-6 * plain);
+    // the 0.8 mm floor at least, and at most that and the 4.75 mm feet
+    expect(plain - holed).toBeGreaterThan(DISC * 0.8 - 1);
+    expect(plain - holed).toBeLessThan(DISC * 5.55 + 1);
+  });
+
   it('cuts nothing for a well outside the pocket, and sizes and checks the bin as without it', async () => {
     const far: Well[] = [{ kind: 'rect', x: 500, y: 0, w: 30, h: 30, deeper: 5 }];
     const plain = await build(params, deps, one());

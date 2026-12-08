@@ -112,6 +112,11 @@ describe('clampPlacement wells', () => {
     ]);
   });
 
+  it('keeps a well cut through the base as one', () => {
+    const wells = [{ kind: 'circle' as const, x: 3, y: 4, d: 10, deeper: 2, through: true as const }];
+    expect(clampPlacement({ ...placed, wells }, DEFAULTS).wells).toEqual(wells);
+  });
+
   it('leaves wells out of a placement that has none, or none that is sound', () => {
     expect('wells' in clampPlacement(placed, DEFAULTS)).toBe(false);
     expect('wells' in clampPlacement({ ...placed, wells: [] }, DEFAULTS)).toBe(false);

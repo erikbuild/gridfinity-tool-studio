@@ -12,6 +12,7 @@ export interface CircleWell {
   /** Diameter. */
   d: number;
   deeper: number;
+  through?: true;
 }
 
 export interface RectWell {
@@ -22,10 +23,11 @@ export interface RectWell {
   w: number;
   h: number;
   deeper: number;
+  through?: true;
 }
 
 /** A deeper spot in a part's pocket floor: centred on (`x`, `y`) in the part's frame, cut `deeper` mm below the
- * pocket's floor. */
+ * pocket's floor, or with `through` out of the bin's underside (it keeps its `deeper` for when it is not). */
 export type Well = CircleWell | RectWell;
 
 /** Least and greatest diameter or side, and least and greatest depth below the pocket's floor (mm). */
@@ -62,11 +64,12 @@ export function cleanWell(v: unknown): Well | null {
     return null;
   }
   const at = { x: clamp(q.x, -REACH, REACH), y: clamp(q.y, -REACH, REACH) };
+  const cut = { deeper: depth(q.deeper), ...(q.through === true ? { through: true as const } : {}) };
   if (q.kind === 'circle' && isNum(q.d)) {
-    return { kind: 'circle', ...at, d: size(q.d), deeper: depth(q.deeper) };
+    return { kind: 'circle', ...at, d: size(q.d), ...cut };
   }
   if (q.kind === 'rect' && isNum(q.w) && isNum(q.h)) {
-    return { kind: 'rect', ...at, w: size(q.w), h: size(q.h), deeper: depth(q.deeper) };
+    return { kind: 'rect', ...at, w: size(q.w), h: size(q.h), ...cut };
   }
   return null;
 }
@@ -144,6 +147,12 @@ export function sizedWell(w: Well, a: number, b?: number): Well {
 /** `w` cut `deeper` mm below the pocket's floor; left as it was when that is not a number. */
 export function deepenedWell(w: Well, deeper: number): Well {
   return isNum(deeper) ? { ...w, deeper: r2(depth(deeper)) } : w;
+}
+
+/** `w` cut through the bin's base when `on`, else down to its own floor, `deeper` mm below the pocket's. */
+export function throughWell(w: Well, on: boolean): Well {
+  const { through: _was, ...rest } = w;
+  return on ? { ...rest, through: true } : rest;
 }
 
 /** A well of `kind` at its starting size, centred on `at` inside `within`. Where one of `others` is already
