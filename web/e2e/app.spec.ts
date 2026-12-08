@@ -1853,6 +1853,75 @@ test('Through cuts a well out of the bin\'s underside, where a well with a floor
   expect(errors).toEqual([]);
 });
 
+// ---- dimensions in the 3D preview: the bin's size and the depth of each pocket and well
+/** The dimension labels over the preview, in the order they are drawn. */
+const dimLabels = (page: Page) => page.locator('#dimLayer .dim-label').allTextContents();
+
+test('preview: dimensions give the bin\'s size and each pocket\'s and well\'s depth, and the button hides them', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  const button = page.locator('#dimsBtn');
+  const lines = () => page.locator('#three').getAttribute('data-dimension-lines');
+  // on from the start: the bin's length, width and height, then the 10 mm pocket
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  const [nx, ny] = (await page.locator('#cells').textContent())!.split('×').map(Number) as [number, number];
+  const across = [`${42 * nx - 0.5} mm`, `${42 * ny - 0.5} mm`];
+  await expect.poll(() => dimLabels(page)).toEqual([...across, '21 mm', '10 mm']);
+  // three lines for each size, and three for the pocket's depth
+  expect(await lines()).toBe('12');
+  await expect(page.locator('#dimLayer .dim-label').first()).toBeVisible();
+  // the labels lie over the preview without taking its pointer: the bin still turns under them
+  const over = await page.locator('#dimLayer .dim-label').last().evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id;
+  });
+  expect(over).toBe('three');
+
+  // a taller bin, and a well 3 mm deeper on the finger slot: its depth is from the pocket's opening
+  await setSlider(page, 'u', 5);
+  await expect.poll(() => dimLabels(page)).toEqual([...across, '35 mm', '10 mm']);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  const s = await scaleOf(page);
+  const [, ph] = await pocketSize(page);
+  const [well] = await wellsOnScreen(page);
+  await drag(page, well!.at, { x: well!.at.x, y: well!.at.y - 0.1 * ph * s });
+  await fillField(page, 'outlineWellDeeper', '3');
+  await expect.poll(() => dimLabels(page)).toEqual([...across, '35 mm', '10 mm', '13 mm']);
+  expect(await lines()).toBe('15');
+  await page.screenshot({ path: test.info().outputPath('preview-dimensions.png') });
+  // through the base, it says so
+  await page.locator('#outlineWellThrough').click();
+  await expect.poll(() => dimLabels(page)).toEqual([...across, '35 mm', '10 mm', 'through']);
+
+  // the button takes them all away, and brings them back
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#dimLayer')).toBeHidden();
+  expect(await lines()).toBe('0');
+  // a rebuild while they are off leaves them off
+  await setSlider(page, 'u', 4);
+  await expect(page.locator('#bdim')).toHaveText(/×28 mm$/);
+  await expect(page.locator('#exp')).toBeEnabled({ timeout: 60_000 });
+  await expect(page.locator('#dimLayer')).toBeHidden();
+  expect(await lines()).toBe('0');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => dimLabels(page)).toEqual([...across, '28 mm', '10 mm', 'through']);
+  await expect(page.locator('#dimLayer .dim-label').first()).toBeVisible();
+  expect(await lines()).toBe('15');
+
+  // they are on again after a reload
+  await button.click();
+  await page.reload();
+  await expect(page.locator('#dimsBtn')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await dimLabels(page)).length).toBeGreaterThanOrEqual(4);
+  expect(errors).toEqual([]);
+});
+
 test('a kit part keeps its wells through a reload', async ({ page }) => {
   const errors = pageErrors(page);
   await recordOutlines(page);

@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { DimensionOverlay } from './dimension-overlay';
+import { dimensionLines } from './dimensions';
 import { binSize, bounds, maxDepth, type Vec2 } from './geometry/pocket';
 import { normalizeDeg, placeRing, type Layout, type Placement } from './kit';
 import { hitTest, LayoutView, lockedCells, turnAbout } from './layout-view';
@@ -498,6 +500,16 @@ gridMat.depthWrite = false;
 grid.position.y = -0.2;
 scene.add(grid);
 let mesh: THREE.Mesh | null = null;
+// the bin's size and the depth of each pocket and well, drawn over it while the Dimensions button is pressed
+const dimensions = new DimensionOverlay($('dimLayer'));
+const dimsBtn = $<HTMLButtonElement>('dimsBtn');
+/** For tests: how many dimension lines are drawn. */
+const noteDimensions = () => { tc.dataset.dimensionLines = String(dimensions.lineCount); };
+dimsBtn.addEventListener('click', () => {
+  dimensions.visible = !dimensions.visible;
+  dimsBtn.setAttribute('aria-pressed', String(dimensions.visible));
+  noteDimensions();
+});
 const mat = new THREE.MeshStandardMaterial({ color: 0x1287ff, metalness: 0, roughness: 0.5, flatShading: false });
 mat.envMapIntensity = 0.8;
 mat.fog = false;
@@ -511,6 +523,7 @@ function applyTheme3D(): void {
   contactMat.opacity = d ? 1 : 0.85;
   gridMat.color.set(d ? 0xffffff : 0x000000);
   gridMat.opacity = d ? 0.07 : 0.08;
+  dimensions.colour = d ? 0xffffff : 0x000000;
   floorLight.intensity = d ? 0.25 : 0;
   fog.color.set(d ? 0x1c1c1e : 0xefeff1);
 }
@@ -518,6 +531,7 @@ applyTheme3D();
 function size3(): void {
   const r = tc.parentElement!.getBoundingClientRect();
   renderer.setSize(r.width, r.height, false);
+  dimensions.resize(r.width, r.height);
   cam.aspect = r.width / r.height;
   cam.updateProjectionMatrix();
 }
@@ -558,6 +572,12 @@ function showMesh(bin: BuildResult): void {
   mesh.rotation.x = -Math.PI / 2;
   mesh.castShadow = true;
   scene.add(mesh);
+  // the dimensions are in the bin's own millimetres, which the mesh was centred from
+  const { min, max } = bin.bbox;
+  dimensions.group.position.set(-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -(min[2] + max[2]) / 2);
+  dimensions.show(dimensionLines(bin.bbox, bin.depthMarks));
+  mesh.add(dimensions.group);
+  noteDimensions();
   geo.computeBoundingSphere();
   const R = geo.boundingSphere!.radius;
   // sit the bin on the ground + baseplate grid
@@ -590,6 +610,7 @@ tc.addEventListener('dblclick', frameView);
   ground.visible = grid.visible = !below;
   contact.visible = !below && !!mesh;
   renderer.render(scene, cam);
+  dimensions.render(scene, cam);
 })();
 
 // ---- pipeline actions

@@ -121,6 +121,13 @@ double‑click it to re‑frame.
 The trace shows the pocket's width and length as dimension lines, measured along the tool's own axes. The
 pocket and tool sizes are also listed under the Pocket settings.
 
+The 3D preview shows the bin's own dimensions: its length, width and height along its outside, and an upright
+line in each pocket and each well giving the depth that was cut there. A well's depth is measured from the
+pocket's opening, so a well 3 mm deeper than a 10 mm pocket reads 13 mm; a well cut through the base reads
+"through", and a well the bin had no room to cut has no line. The lines are drawn over the bin, so one inside a
+pocket is in sight from any angle. **Dimensions**, beside the preview's caption, turns them off and on; they are
+on whenever the app is opened.
+
 **Trace outline › SVG / DXF** saves the traced outline and the pocket (clearance plus finger slot) at 1:1 in
 millimetres, on separate layers, for laser‑cutting foam inserts or drawing your own bin in CAD. A kit with
 several parts is saved as arranged, one outline per part, with the bin's outer edge on a layer of its own. DXF is R12,

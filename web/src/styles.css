@@ -382,6 +382,14 @@ section.view.outline{background:var(--bg-canvas)}
 .legend .lg-axis{display:none}
 .trace.has-axis .legend .lg-axis{display:inline-flex}
 
+/* ---- dimensions over the 3D preview ---- */
+.dim-layer{position:absolute;top:0;left:0;z-index:4;pointer-events:none}
+.dim-layer[hidden]{display:none}
+/* the Trace pane's measurement labels' look, in either theme: they lie on the bin, not on the backdrop */
+.dim-label{padding:1px 6px;border-radius:var(--r-capsule);background:rgba(255,255,255,.92);box-shadow:var(--shadow-pill);
+  font:var(--t-footnote);font-weight:600;font-variant-numeric:tabular-nums;color:#1d1d1f;white-space:nowrap;pointer-events:none}
+#dimsBtn{position:absolute;top:14px;left:72px;z-index:5;margin:0}
+
 /* ---- viewer capsule ---- */
 .viewer-capsule:has(> #spin[style*="none"]){display:none}
 .viewer-capsule.glass{position:absolute;top:8px;right:8px;height:36px;padding:4px;display:flex;align-items:center;gap:2px;z-index:5}
