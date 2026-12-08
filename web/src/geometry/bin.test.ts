@@ -12,7 +12,7 @@ import { PipelineClient, type Port } from '../worker/client';
 import { build } from '../worker/handlers/build';
 import type { Deps } from '../worker/deps';
 import type { PresetData, PresetSource } from '../worker/presets';
-import { PipelineError, type Request, type Response } from '../worker/protocol';
+import { PipelineError, type BuildResult, type Request, type Response } from '../worker/protocol';
 
 let m: ManifoldToplevel;
 beforeAll(async () => {
@@ -545,7 +545,10 @@ describe('slider race', () => {
     const reply = (res: Response) => listener({ data: res } as MessageEvent);
     const c = new PipelineClient(port);
     const builds = [10, 8, 6].map((depth) => c.request('build', { params: { ...DEFAULTS, depth } }));
-    const mesh = (d: number) => ({ positions: new Float32Array([d]), indices: new Uint32Array(), effectiveDepth: d, nx: 2, ny: 5 });
+    const mesh = (d: number): BuildResult => ({
+      positions: new Float32Array([d]), indices: new Uint32Array(), effectiveDepth: d, nx: 2, ny: 5,
+      bbox: { min: [0, 0, 0], max: [0, 0, 0] }, depthMarks: [],
+    });
     // answers arrive out of order: newest first, then the two stale ones
     for (const k of [2, 0, 1]) {
       const q = sent[k] as Request<'build'>;

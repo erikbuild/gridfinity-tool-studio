@@ -461,6 +461,54 @@ describe('wells in the build', () => {
     expect(plain - holed).toBeLessThan(DISC * 5.55 + 1);
   });
 
+  it('reports the bin\'s extents, and where each pocket and each well that is cut has its depth marked', async () => {
+    const kit = placeKit(deps.manifold, await diskPresets.get('needlenose'), params, one());
+    const { pockets } = binLayout(kit, params);
+    const [x, y] = slotMiddle((await outline(params, deps)).parts[0]!.pocket);
+    const plain = await build(params, deps, one());
+    // 5U: 35 mm tall, its pockets opening 30.6 mm up
+    expect(plain.bbox.min[2]).toBeCloseTo(0, 6);
+    expect(plain.bbox.max[2]).toBeCloseTo(35, 6);
+    expect(plain.bbox.max[0] - plain.bbox.min[0]).toBeCloseTo(42 * plain.nx - 0.5, 3);
+    expect(plain.bbox.max[1] - plain.bbox.min[1]).toBeCloseTo(42 * plain.ny - 0.5, 3);
+    expect(plain.depthMarks).toHaveLength(1);
+    expect(plain.depthMarks[0]!.top).toBeCloseTo(30.6, 9);
+    expect(plain.depthMarks[0]!.floor).toBeCloseTo(20.6, 9);
+    expect(toRingEdge(plain.depthMarks[0]!.at, pockets[0]!)).toBeLessThan(1e-6);
+
+    // a well 3 mm deeper, one through the base, and one that misses the pocket
+    const wells: Well[] = [
+      { kind: 'circle', x, y, d: 10, deeper: 3 }, { kind: 'circle', x, y: y - 14, d: 6, deeper: 2, through: true },
+      { kind: 'circle', x: x + 500, y, d: 10, deeper: 2 },
+    ];
+    const { depthMarks: marks } = await build(params, deps, one(wells));
+    expect(marks).toHaveLength(3);
+    expect(marks[0]).toEqual(plain.depthMarks[0]);
+    expect(marks[1]!.floor).toBeCloseTo(17.6, 9);
+    expect('through' in marks[1]!).toBe(false);
+    expect(marks[2]).toMatchObject({ floor: 0, through: true });
+    for (const q of marks.slice(1)) {
+      expect(q.top).toBeCloseTo(30.6, 9);
+      expect(inRing(q.at, pockets[0]!)).toBe(true);
+    }
+    expect(Math.hypot(marks[1]!.at[0] - marks[2]!.at[0], marks[1]!.at[1] - marks[2]!.at[1])).toBeCloseTo(14, 3);
+  });
+
+  it('marks no depth for a well the bin has no room to cut, nor for a hidden part', async () => {
+    const low = { ...params, u: 3 };
+    const full: Layout = { placements: [{ part: 'p1', x: 0, y: 0, rot: 0, ...own, depth: 11.05 }] };
+    const [x, y] = slotMiddle((await outline(low, deps, full)).parts[0]!.pocket);
+    const welled: Layout = { placements: [{ ...full.placements[0]!, wells: [{ kind: 'circle', x, y, d: 10, deeper: 3 }] }] };
+    expect((await build(low, deps, welled)).depthMarks).toHaveLength(1);
+
+    const kd: Deps = { ...deps, presets: kitPresets };
+    const kp = { ...params, tool: 'kit', sym: false };
+    const both: Layout = { placements: [{ part: 'p1', x: -70, y: 0, rot: 0, ...own }, { part: 'p2', x: 45, y: 0, rot: 0, ...own, depth: 12 }] };
+    expect((await build(kp, kd, both)).depthMarks.map((q) => +(q.top - q.floor).toFixed(6))).toEqual([10, 12]);
+    const hidden: Layout = { placements: [both.placements[0]!, { ...both.placements[1]!, hidden: true }] };
+    expect((await build(kp, kd, hidden)).depthMarks.map((q) => +(q.top - q.floor).toFixed(6))).toEqual([10]);
+  });
+
   it('cuts nothing for a well outside the pocket, and sizes and checks the bin as without it', async () => {
     const far: Well[] = [{ kind: 'rect', x: 500, y: 0, w: 30, h: 30, deeper: 5 }];
     const plain = await build(params, deps, one());

@@ -1,6 +1,10 @@
 // The 3D bin: the kit's pockets for the current parameters and layout, each cut at its own depth into a
 // gridfinity bin of the layout's locked size or one that fits them, and the parts' wells cut into their floors.
+// With the mesh come its extents and where each cut's depth is marked, for the preview's dimensions.
 import { genbin } from '../../geometry/bin';
+import { UHT } from '../../geometry/constants';
+import { depthMarks } from '../../geometry/depth-marks';
+import { effectiveDepth, recess } from '../../geometry/pocket';
 import type { Layout } from '../../kit';
 import { clampParams, MAX_CELLS, type Params } from '../../params';
 import type { Deps } from '../deps';
@@ -28,5 +32,7 @@ export async function build(raw: Params, { manifold, presets }: Deps, layout?: L
     effectiveDepths: kit.all.map((q) => depths.get(q) ?? 0),
     nx,
     ny,
+    bbox: bin.bbox,
+    depthMarks: depthMarks(cuts, bin.effectiveDepths, p.u * UHT - recess(p), (requested) => effectiveDepth(p.u, requested, p)),
   };
 }

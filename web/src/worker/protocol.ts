@@ -1,6 +1,7 @@
 // Typed request/response protocol between the UI thread and the pipeline worker.
 // Every request carries a per-kind `version`; the client drops responses to requests
 // that a newer request of the same kind has superseded.
+import type { DepthMark } from '../geometry/depth-marks';
 import type { LayoutWarning } from '../geometry/kit-checks';
 import type { Box2, Ring, Vec2 } from '../geometry/pocket';
 import type { Layout, Part } from '../kit';
@@ -63,7 +64,7 @@ export interface OutlineResult {
   warnings?: LayoutWarning[];
 }
 
-export type { LayoutWarning };
+export type { DepthMark, LayoutWarning };
 
 /** The unrotated pocket and tool measured in the upright outline frame (x across the tool, y along it). */
 export interface Measurements {
@@ -89,6 +90,9 @@ export interface BuildResult {
   effectiveDepths?: number[];
   nx: number;
   ny: number;
+  /** The mesh's extents (mm), and where each pocket and each well that was cut has its depth marked. */
+  bbox: { min: [number, number, number]; max: [number, number, number] };
+  depthMarks: DepthMark[];
 }
 
 export interface UploadResult extends ToolInfo {

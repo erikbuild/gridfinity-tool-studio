@@ -28,7 +28,7 @@ const HOLE_SEGMENTS = 48;
 /** Vertices closer than this (mm) are merged in the final mesh, as in the Python reference. */
 const SIMPLIFY_TOL = 1e-3;
 /** A well is cut only when its floor is at least this far (mm) under the floor of the pocket it is in. */
-const WELL_MIN = 0.05;
+export const WELL_MIN = 0.05;
 /** A well cut through the base runs this far (mm) past the bin's underside, so its opening there is clean. */
 const THROUGH_PAST = 1;
 
