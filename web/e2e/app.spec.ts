@@ -1414,7 +1414,7 @@ test('outline: a symmetric part is edited as a mirrored pair', async ({ page }) 
 });
 
 // ---- wells: deeper spots in a part's pocket floor, placed in the Outline pane
-type SentWell = { kind: string; x: number; y: number; d?: number; w?: number; h?: number; deeper: number };
+type SentWell = { kind: string; x: number; y: number; d?: number; w?: number; h?: number; deeper: number; through?: true };
 /** The wells of placement `i` in the layout last sent with an outline request. */
 const sentWells = async (page: Page, i = 0) =>
   ((await lastLayout(page))?.placements[i] as (SentPlacement & { wells?: SentWell[] }) | undefined)?.wells;
@@ -1767,6 +1767,89 @@ test('a well deepens the exported bin under the part and nowhere else', async ({
     expect(welled.max[k]).toBeCloseTo(plain.max[k]!, 3);
   }
   await expect(page.locator('#cells')).toHaveText(cells!);
+  expect(errors).toEqual([]);
+});
+
+test('Through cuts a well out of the bin\'s underside, where a well with a floor has no room', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  const save = async () => {
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), page.locator('#exp').click()]);
+    const stl = readFileSync((await download.path())!);
+    checkStl(stl);
+    return stlSolid(stl);
+  };
+  /** Whether each well is drawn as one cut through the base. */
+  const drawnThrough = async () =>
+    (JSON.parse((await page.locator('#outlineCanvas').getAttribute('data-wells')) ?? '[]') as { through: boolean }[]).map((w) => w.through);
+  // 3U with the pocket as deep as it goes: 11.05 mm, on the bin's lowest floor
+  await setSlider(page, 'depth', 11.5);
+  const plain = await save();
+
+  // a 10 mm round well on the middle of the finger slot: with a floor of its own it is not cut
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  const s = await scaleOf(page);
+  const [, ph] = await pocketSize(page);
+  const [well] = await wellsOnScreen(page);
+  await drag(page, well!.at, { x: well!.at.x, y: well!.at.y - 0.1 * ph * s });
+  await expect(page.locator('#outlineWellNote')).toHaveText('No room under this pocket');
+  const through = page.locator('#outlineWellThrough');
+  await expect(through).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#outlineWellDeeper')).toBeEnabled();
+  expect(await drawnThrough()).toEqual([false]);
+  const floored = await save();
+  expect(Math.abs(plain.volume - floored.volume)).toBeLessThan(1e-3);
+
+  // Through: the well keeps its depth for later, and the note that it has no room goes
+  await through.click();
+  await expect.poll(async () => (await sentWells(page))![0]!.through).toBe(true);
+  expect((await sentWells(page))![0]!.deeper).toBe(2);
+  await expect(through).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#outlineWellDeeper')).toBeDisabled();
+  await expect(page.locator('#outlineWellDeeper')).toHaveValue('2');
+  await expect(page.locator('#outlineStatus')).toHaveText('Well 1: through the base.');
+  await expect(page.locator('#outlineWellNote')).toHaveText('');
+  expect(await drawnThrough()).toEqual([true]);
+  // the 64-sided circle through the 0.8 mm floor and the 4.75 mm feet (less where it crosses a gap between feet)
+  const holed = await save();
+  await page.screenshot({ path: test.info().outputPath('outline-through-well.png') });
+  const disc = 32 * 25 * Math.sin((2 * Math.PI) / 64);
+  expect(plain.volume - holed.volume).toBeGreaterThan(disc * 0.8 * 0.98);
+  expect(plain.volume - holed.volume).toBeLessThan(disc * 5.55 * 1.02);
+  for (const k of [0, 1, 2]) {
+    expect(holed.min[k]).toBeCloseTo(plain.min[k]!, 3);
+    expect(holed.max[k]).toBeCloseTo(plain.max[k]!, 3);
+  }
+
+  // Tab reads it out as it is
+  await page.locator('#outlineCanvas').focus();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#outlineStatus')).toHaveText('Well 1 of 1: circle, 10 mm across, through the base.');
+  await expect(through).toHaveAttribute('aria-pressed', 'true');
+
+  // off again: its own floor, as deep as before, which this bin has no room for
+  await through.click();
+  await expect.poll(async () => (await sentWells(page))![0]!.through).toBeUndefined();
+  expect((await sentWells(page))![0]!.deeper).toBe(2);
+  await expect(through).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#outlineWellDeeper')).toBeEnabled();
+  await expect(page.locator('#outlineStatus')).toHaveText('Well 1: 2 mm deeper. This pocket is as deep as the bin allows, so the well is not cut. Raise Height or lower Depth.');
+  await expect(page.locator('#outlineWellNote')).toHaveText('No room under this pocket');
+  expect(await drawnThrough()).toEqual([false]);
+
+  // each press is a step to undo
+  await undo(page);
+  await expect.poll(async () => (await sentWells(page))![0]!.through).toBe(true);
+  await expect(through).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#outlineWellDeeper')).toBeDisabled();
+  await undo(page);
+  await expect.poll(async () => (await sentWells(page))![0]!.through).toBeUndefined();
+  await expect(through).toHaveAttribute('aria-pressed', 'false');
   expect(errors).toEqual([]);
 });
 

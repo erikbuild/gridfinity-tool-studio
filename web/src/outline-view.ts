@@ -12,8 +12,8 @@
 // depth instead of the outline's tools, and says when the bin has no room for all of that depth.
 import { bounds, type Ring, type Vec2 } from './geometry/pocket';
 import {
-  cleanWells, deepenedWell, hitWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, wellGrips, wellRing, wellRoom,
-  type Well,
+  cleanWells, deepenedWell, hitWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, throughWell, wellGrips, wellRing,
+  wellRoom, type Well,
 } from './geometry/well';
 import type { Placement } from './kit';
 import { flatten, flattenCubic, insertAnchor, nearest, nearestOnCubic, segment, straightenSegment, type BezierPath } from './path/bezier';
@@ -92,8 +92,10 @@ interface Xf { s: number; ox: number; oy: number; dpr: number }
 const trim = (v: number) => String(+v.toFixed(2));
 /** A well's size in words. */
 const sizeOf = (w: Well) => (w.kind === 'circle' ? `${trim(w.d)} mm across` : `${trim(w.w)} × ${trim(w.h)} mm`);
+/** A well's depth in words. */
+const depthOf = (w: Well) => (w.through ? 'through the base' : `${trim(w.deeper)} mm deeper`);
 /** A well in words: its shape, size and depth. */
-const describe =(w: Well) => `${w.kind === 'circle' ? 'circle' : 'rectangle'}, ${sizeOf(w)}, ${trim(w.deeper)} mm deeper`;
+const describe =(w: Well) => `${w.kind === 'circle' ? 'circle' : 'rectangle'}, ${sizeOf(w)}, ${depthOf(w)}`;
 /** Whether two wells are the same shape, size, place and depth. */
 const sameWell = (a: Well, b: Well) => JSON.stringify(a) === JSON.stringify(b);
 /** A number field's value; an empty field is not a number. */
@@ -136,9 +138,10 @@ export class OutlineView {
     addCircle: HTMLButtonElement; addRect: HTMLButtonElement;
     /** The bar's two sets of tools: the outline's, and the picked well's (shown in their place). */
     pointTools: HTMLElement; wellTools: HTMLElement;
-    /** The picked well's diameter or width (with its "Ø"), the "×" and length a rectangle adds, and its depth. */
+    /** The picked well's diameter or width (with its "Ø"), the "×" and length a rectangle adds, its depth, and
+     * the switch that cuts it through the base instead. */
     wellSize: HTMLInputElement; wellSizeLabel: HTMLElement; wellBy: HTMLElement; wellSize2: HTMLInputElement;
-    wellDeeper: HTMLInputElement; wellRemove: HTMLButtonElement;
+    wellDeeper: HTMLInputElement; wellThrough: HTMLButtonElement; wellRemove: HTMLButtonElement;
     /** In the top row: how much of the picked well's depth fits, when not all of it does. */
     wellNote: HTMLElement;
     /** The controls over the top of the pane, which wrap onto more rows when it is narrow. */
@@ -161,6 +164,7 @@ export class OutlineView {
     ui.wellSize.addEventListener('change', () => this.sizeWell());
     ui.wellSize2.addEventListener('change', () => this.sizeWell());
     ui.wellDeeper.addEventListener('change', () => this.deepenWell());
+    ui.wellThrough.addEventListener('click', () => this.switchThrough());
     ui.wellRemove.addEventListener('click', () => this.removeWell());
     ui.detail.addEventListener('input', () => this.detail(false));
     ui.detail.addEventListener('change', () => this.detail(true));
@@ -329,11 +333,11 @@ export class OutlineView {
     this.syncWell(false);
   }
 
-  /** The bar's tools: the picked well's size and depth, or the outline's when none is picked, and the note on
-   * that depth. A field being typed in keeps what is typed unless `force`. A control that goes out of sight while
-   * it has the focus hands the focus to the canvas. */
+  /** The bar's tools: the picked well's size and depth (the depth off while the well goes through the base), or
+   * the outline's when none is picked, and the note on that depth. A field being typed in keeps what is typed
+   * unless `force`. A control that goes out of sight while it has the focus hands the focus to the canvas. */
   private syncWell(force: boolean): void {
-    const { pointTools, wellTools, wellSize, wellSizeLabel, wellBy, wellSize2, wellDeeper } = this.ui;
+    const { pointTools, wellTools, wellSize, wellSizeLabel, wellBy, wellSize2, wellDeeper, wellThrough } = this.ui;
     const w = this.kit && this.well !== null ? this.wells[this.well] : undefined;
     const focused = [pointTools, wellTools].find((el) => el.contains(document.activeElement));
     pointTools.hidden = !!w;
@@ -351,6 +355,8 @@ export class OutlineView {
     show(wellSize, round ? w.d : w.w);
     if (!round) show(wellSize2, w.h);
     show(wellDeeper, w.deeper);
+    wellDeeper.disabled = !!w.through;
+    wellThrough.setAttribute('aria-pressed', String(!!w.through));
   }
 
   /** The note in the top row: how much of the picked well's depth fits, when the bin has no room for all of it. */
@@ -363,10 +369,11 @@ export class OutlineView {
     wellNote.title = fit?.full ?? '';
   }
 
-  /** What to say when the bin has no room for all of a well's depth under the part's pocket; null when it has. */
+  /** What to say when the bin has no room for all of a well's depth under the part's pocket; null when it has,
+   * and for a well through the base, which needs none. */
   private wellFit(w: Well): { short: string; full: string } | null {
     const room = wellRoom(this.kit!.maxDepth, this.kit!.placement.depth);
-    if (w.deeper <= room + 1e-9) return null;
+    if (w.through || w.deeper <= room + 1e-9) return null;
     return room > 0
       ? { short: `Only ${trim(room)} mm fits`, full: `Only ${trim(room)} mm fits under this pocket. Raise Height or lower Depth.` }
       : { short: 'No room under this pocket', full: 'This pocket is as deep as the bin allows, so the well is not cut. Raise Height or lower Depth.' };
@@ -438,11 +445,20 @@ export class OutlineView {
     this.syncWell(true);
   }
 
+  /** What a change to the picked well's depth is reported as: the depth, and what of it does not fit. */
+  private saidDepth(w: Well, i: number): string {
+    const fit = this.wellFit(w);
+    return `Well ${i + 1}: ${depthOf(w)}.${fit ? ` ${fit.full}` : ''}`;
+  }
+
   private deepenWell(): void {
-    this.editWell((w) => deepenedWell(w, typed(this.ui.wellDeeper)), (w, i) => {
-      const fit = this.wellFit(w);
-      return `Well ${i + 1}: ${trim(w.deeper)} mm deeper.${fit ? ` ${fit.full}` : ''}`;
-    });
+    this.editWell((w) => deepenedWell(w, typed(this.ui.wellDeeper)), (w, i) => this.saidDepth(w, i));
+    this.syncWell(true);
+  }
+
+  /** The picked well goes through the base, or back to its own floor. */
+  private switchThrough(): void {
+    this.editWell((w) => throughWell(w, !w.through), (w, i) => this.saidDepth(w, i));
     this.syncWell(true);
   }
 
@@ -916,7 +932,8 @@ export class OutlineView {
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    // the wells: each outlined whole, and filled where it lies in the pocket (the part of it that is cut)
+    // the wells: each outlined whole, and filled where it lies in the pocket (the part of it that is cut), more
+    // heavily when it is cut through the base
     const cWell = cs.getPropertyValue('--trace-well').trim() || '#ff9500';
     this.wells.forEach((w, k) => {
       const ring = wellRing(w);
@@ -924,7 +941,7 @@ export class OutlineView {
       line(kit.part.pocket);
       ctx.clip();
       line(ring);
-      ctx.globalAlpha = 0.18;
+      ctx.globalAlpha = w.through ? 0.4 : 0.18;
       ctx.fillStyle = cWell;
       ctx.fill();
       ctx.restore();
@@ -1001,9 +1018,9 @@ export class OutlineView {
     // the points on screen (css px), for tests: written once the transform is known
     canvas.dataset.points = JSON.stringify(path.anchors.map((a) => this.toScreen(a.p).map((v) => +(v / dpr).toFixed(1))));
     canvas.dataset.origin = JSON.stringify([ox / dpr, oy / dpr]);
-    // and the wells' middles and grips, and which well is picked
+    // and the wells' middles and grips, whether each goes through the base, and which well is picked
     const css = (q: Vec2) => this.toScreen(q).map((v) => +(v / dpr).toFixed(1));
-    canvas.dataset.wells = JSON.stringify(this.wells.map((w) => ({ at: css([w.x, w.y]), grips: wellGrips(w).map(css) })));
+    canvas.dataset.wells = JSON.stringify(this.wells.map((w) => ({ at: css([w.x, w.y]), grips: wellGrips(w).map(css), through: !!w.through })));
     canvas.dataset.well = this.well === null ? '' : String(this.well);
     canvas.dataset.mirrored = String(!!this.axis);
   }

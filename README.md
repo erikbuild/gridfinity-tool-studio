@@ -83,9 +83,16 @@ belongs to its part: it turns and moves with it in the layout, is saved with it,
 Only the part of a well inside the pocket is cut (that part is tinted), so a well never changes the bin's size or
 its outside. The bin's floor limits a well as it limits a pocket: when the bin has no room for all of its depth,
 a note in the top row says how much fits, and raising **Height** or lowering **Depth** makes room. A well keeps its
-full size down to a flat floor, whatever **Bottom round** is set to, so what you measured fits. Keys, with the
-outline focused: Tab goes on from the last point through the wells, arrows
-nudge the picked well (Shift for 1 mm), **D** or Delete removes it. A part can have up to 12 wells. They show in
+full size down to a flat floor, whatever **Bottom round** is set to, so what you measured fits.
+
+**Through** cuts the picked well out of the bin's underside instead: a hole from the pocket's floor straight down
+through the bin's floor and feet. It needs no room under the pocket, so it works where the pocket is already as
+deep as the bin allows, and it gives 5.55 mm more than the lowest floor does. The well keeps its **Deeper** value
+for when Through is turned off again. Two things to watch: a through well that lands on a magnet or screw hole
+swallows it, and a closed ring of through wells cuts loose whatever it encloses.
+
+Keys, with the outline focused: Tab goes on from the last point through the wells, arrows nudge the picked well
+(Shift for 1 mm), **D** or Delete removes it. A part can have up to 12 wells. They show in
 the 3D preview and the STL, not in the Layout or Trace panes or the SVG and DXF exports.
 
 ## What you can tune
@@ -100,7 +107,7 @@ the 3D preview and the STL, not in the Layout or Trace panes or the SVG and DXF 
 | Depth | How deep the tool pocket is |
 | Top fillet | Rounded lead‑in at the pocket opening |
 | Bottom round | Rounds the pocket floor into the walls |
-| Wells | Deeper spots in a part's pocket floor, each a circle or a rectangle, for whatever sticks out of the tool's back (Outline pane) |
+| Wells | Deeper spots in a part's pocket floor, each a circle or a rectangle, for whatever sticks out of the tool's back; **Through** makes one a hole out of the bin's underside (Outline pane) |
 | Holes | Base holes per gridfinity cell corner: 6×2 mm magnets (6.5 × 2.4 mm), M3 screws (3 × 6 mm) or both |
 | Corners only | Puts the holes only at the bin's four outer corners |
 | Stacking lip | The rim that lets bins stack; off gives a flat top and 4.4 mm more pocket depth |
