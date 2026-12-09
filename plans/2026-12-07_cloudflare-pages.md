@@ -39,8 +39,12 @@ file.
 4. Erik adds the domain in the dashboard: Workers & Pages → gridfinity-studio → Custom domains → Set up a
    custom domain → `gridfinity-studio.erik.build`. Cloudflare adds the DNS record because the zone is on
    the same account. Wrangler has no command for a Pages custom domain.
-5. Check the live site: `BASE_URL=https://gridfinity-studio.erik.build/ npx playwright test` (runs
-   `e2e/live.spec.ts`: headers, a preset build and export, and a real upload with the model download).
+5. Wait five minutes, then check the live site: `BASE_URL=https://gridfinity-studio.erik.build/ npx playwright
+   test` (runs `e2e/live.spec.ts`: headers, a missing path answering 404, every file under `/assets/` the app
+   loads served as what its name says, a preset build and export, and a real upload with the model download).
+   The wait is for the edge locations still serving the previous deployment (see "A file kept as the wrong
+   thing" below). If the assets check names a file, purge it: dashboard → `erik.build` → Caching → Configuration
+   → Custom Purge → that URL. Wrangler cannot purge.
 
 ## Fix found on the way
 
@@ -55,6 +59,21 @@ after the first deploy, failed both: the headers request, and the demo tool coun
 curl had just shown the right headers. The failure details were not kept. The next four runs of both
 checks passed. A guess, not confirmed: the production address briefly served something other than the
 deployment right after the first deploy.
+
+## A file kept as the wrong thing (2026-12-09)
+
+After deploying `f82ef3c`, Cloudflare's Newark location served the previous deployment's `index.html` (status
+200, `text/html`) as `/assets/pipeline.worker-B4YYayNZ.js` on the custom domain, cached for a year, so the tool
+menu stayed empty for visitors served from there. The deployment's own `pages.dev` address was right. Three
+things combined: an edge location still on the previous deployment minutes after the deploy; no `404.html`, so
+Pages answered the unknown path with `index.html` and status 200; and the `/assets/*` rule in
+`web/public/_headers` marking that answer `immutable` for a year, which the custom domain's cache honoured. The
+live check, run straight after the deploy, was probably the request that planted it. This is very likely what
+"Seen once, cause unknown" above saw.
+
+`web/public/404.html` closes it for the deploys after the one that first carries it: with it, a preview
+deployment answered a missing path under `/assets/` with status 404 and `Cache-Control: no-store`, and real
+assets kept their year. The `_headers` rule did not need narrowing. See `plans/2026-12-09_missing-asset-404.md`.
 
 ## Tasks
 

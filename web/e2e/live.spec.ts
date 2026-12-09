@@ -70,6 +70,39 @@ test('the deployed site sends the production headers', async ({ request }) => {
   expect(h['x-content-type-options']).toBe('nosniff');
 });
 
+test('a path with no file is a 404 that is not kept, never the app in its place', async ({ request }) => {
+  for (const path of ['assets/no-such-file.js', 'no-such-page']) {
+    const res = await request.get(path);
+    expect(res.status(), path).toBe(404);
+    expect(res.headers()['cache-control'] ?? '', path).not.toContain('immutable');
+  }
+});
+
+test('every file under assets that the app loads is served as what its name says', async ({ page, request }) => {
+  const TYPES: Record<string, RegExp> = { js: /javascript/, css: /^text\/css/, wasm: /^application\/wasm/ };
+  const named = (url: string) => TYPES[url.split('.').pop()!]!;
+  // as the browser got them: the page is not waited for, so a file served as something else is named here
+  const loaded = new Map<string, string>();
+  page.on('response', (r) => {
+    if (new URL(r.url()).pathname.startsWith('/assets/')) loaded.set(r.url(), r.headers()['content-type'] ?? '');
+  });
+  await page.goto('./');
+  // the page's script, its stylesheet and the worker's script, at the least
+  await expect.poll(() => loaded.size).toBeGreaterThan(2);
+  for (const [url, type] of loaded) {
+    expect(named(url), url).toBeDefined();
+    expect(type, url).toMatch(named(url));
+  }
+  // and asked for several times more each, so that more than one edge location answers
+  for (const url of loaded.keys()) {
+    for (let i = 0; i < 6; i++) {
+      const res = await request.head(url);
+      expect(res.status(), url).toBe(200);
+      expect(res.headers()['content-type'], url).toMatch(named(url));
+    }
+  }
+});
+
 test('presets trace, the bin builds and Export saves a valid STL', async ({ page }) => {
   const seen = problems(page);
   await open(page);
