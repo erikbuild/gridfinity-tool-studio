@@ -62,6 +62,15 @@
           <button class="btn mini" id="outlineAddCircle" disabled>+ Circle</button>
           <button class="btn mini" id="outlineAddRect" disabled>+ Rectangle</button>
         </span>
+        <span class="outline-shadow" role="group" aria-label="Shadow" title="Take off the shadow the flash cast beside the tool, where the trace took it for tool">
+          <span>Shadow</span>
+          <button class="btn mini" id="outlineShadowTrim" aria-pressed="false" title="Then drag from the tool's edge to the edge of its shadow" disabled>Trim</button>
+          <span class="outline-shadow-fields" id="outlineShadowFields" hidden>
+            <input type="number" id="outlineShadowMm" min="0" max="20" step="0.1" value="0" aria-label="Shadow length in mm" disabled><span>mm</span>
+            <input type="number" id="outlineShadowDeg" min="0" max="359" step="1" value="0" aria-label="Shadow direction in degrees: 0 to the right, 90 down" disabled><span>°</span>
+            <span class="outline-shadow-note" id="outlineShadowNote" title="A trim this long would leave nothing of the outline, so it is not made." hidden>Too long</span>
+          </span>
+        </span>
         <span class="outline-well-note" id="outlineWellNote" hidden></span>
       </div>
       <p class="outline-keys" aria-hidden="true"><kbd>D</kbd> delete <kbd>A</kbd> add <kbd>C</kbd> corner/smooth <kbd>S</kbd> straighten <kbd>R</kbd> round <kbd>−</kbd><kbd>+</kbd> detail <kbd>Tab</kbd> next point <kbd>←↑↓→</kbd> nudge <kbd>⌘Z</kbd> undo</p>
@@ -84,7 +93,7 @@
         </div>
         <div class="layout-status" id="outlineStatus" role="status" aria-live="polite">Drag a point, a handle or the outline. Double-click to add a point or switch corner and smooth. Scroll to zoom, and drag an empty spot to pan. Add a well to deepen the pocket at one spot.</div>
       </div>
-      <p id="outlineKeys" hidden>Tab steps through the points. Arrow keys move a point 0.1 mm, with Shift 1 mm. D or Delete removes it, A adds a point after it (or on the picked stretch of outline), C switches it between corner and smooth, S straightens the segment after it, R rounds a corner to the radius beside Round corner. Minus gives less detail (fewer points), plus more. Command or Control Z undoes. Hold Option or Alt while dragging to stop straight edges snapping level, or to break a smooth point's handles apart. The Zoom out and Zoom in buttons magnify the outline up to 800%, and the percentage between them fits it to the pane again. A well makes the pocket deeper at one spot: the Circle and Rectangle buttons add one. Tab goes on from the last point through the wells. Arrow keys move a well, D or Delete removes it, and its size and depth are the number fields below the outline. Through, beside them, cuts the well through the bin's floor and feet instead, out of its underside.</p>
+      <p id="outlineKeys" hidden>Tab steps through the points. Arrow keys move a point 0.1 mm, with Shift 1 mm. D or Delete removes it, A adds a point after it (or on the picked stretch of outline), C switches it between corner and smooth, S straightens the segment after it, R rounds a corner to the radius beside Round corner. Minus gives less detail (fewer points), plus more. Command or Control Z undoes. Hold Option or Alt while dragging to stop straight edges snapping level, or to break a smooth point's handles apart. The Zoom out and Zoom in buttons magnify the outline up to 800%, and the percentage between them fits it to the pane again. A well makes the pocket deeper at one spot: the Circle and Rectangle buttons add one. Tab goes on from the last point through the wells. Arrow keys move a well, D or Delete removes it, and its size and depth are the number fields below the outline. Through, beside them, cuts the well through the bin's floor and feet instead, out of its underside. Where the flash cast a shadow beside the tool and the outline took it in, Trim, under Shadow, takes it off: press it, then drag from the tool's edge to the edge of its shadow, or type the shadow's length and direction (0 degrees is to the right, 90 down) into the fields that Trim brings up beside it. They stay while the part has a trim. A length of 0 puts the shadow back. Escape lets go of Trim.</p>
     </section>
     <section class="view trace" id="tracePane" role="tabpanel" aria-labelledby="tabTrace">
       <canvas id="flat"></canvas>

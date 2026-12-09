@@ -257,8 +257,9 @@ $('arrangeBtn').addEventListener('click', () => {
     : `These parts need at least a ${packed.nx}×${packed.ny} bin; the largest is ${MAX_CELLS}×${MAX_CELLS}. Hide a part, or try smaller finger holes.`;
 });
 
-// ---- the Outline pane: the selected part's outline, editable, and its wells. An edit is the part's `path` (or
-// its `wells`) in the layout, so it is saved, undone and sent to the worker like any other layout change.
+// ---- the Outline pane: the selected part's outline, editable, its wells, and the shadow trimmed off its trace.
+// An edit is the part's `path` (or its `wells`, or its `shadow`) in the layout, so it is saved, undone and sent to
+// the worker like any other layout change.
 const outlineParts = $('outlineParts');
 const outlineView = new OutlineView($<HTMLCanvasElement>('outlineCanvas'), {
   detail: input('outlineDetail'), detailValue: $('outlineDetailV'), count: $('outlineCount'), status: $('outlineStatus'),
@@ -271,6 +272,8 @@ const outlineView = new OutlineView($<HTMLCanvasElement>('outlineCanvas'), {
   wellSize: input('outlineWellSize'), wellSizeLabel: $('outlineWellSizeL'), wellBy: $('outlineWellBy'),
   wellSize2: input('outlineWellSize2'), wellDeeper: input('outlineWellDeeper'),
   wellThrough: $<HTMLButtonElement>('outlineWellThrough'), wellRemove: $<HTMLButtonElement>('outlineWellRemove'), wellNote: $('outlineWellNote'), controls: $('outlineTop'),
+  shadowTrim: $<HTMLButtonElement>('outlineShadowTrim'), shadowFields: $('outlineShadowFields'), shadowMm: input('outlineShadowMm'),
+  shadowDeg: input('outlineShadowDeg'), shadowNote: $('outlineShadowNote'),
 }, {
   change(path, _said, mirrored) {
     editOutlinePart((pl) => {
@@ -282,6 +285,13 @@ const outlineView = new OutlineView($<HTMLCanvasElement>('outlineCanvas'), {
     editOutlinePart((pl) => {
       const { wells: _old, ...rest } = pl;
       return wells.length ? { ...rest, wells } : rest;
+    });
+  },
+  shadow(shadow) {
+    // an edited outline would hide the trimmed trace, so it goes with the change
+    editOutlinePart((pl) => {
+      const { shadow: _old, path: _path, pathSym: _sym, ...rest } = pl;
+      return shadow ? { ...rest, shadow } : rest;
     });
   },
   undo(redo) {

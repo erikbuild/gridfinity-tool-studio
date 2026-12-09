@@ -9,8 +9,12 @@
 // empty spot pans a zoomed view, and a click there deselects. The part's wells (geometry/well.ts), the deeper spots
 // in its pocket's floor, are drawn over the photo: one is added with the buttons, picked with a click, moved by
 // its body and resized by the grips it shows while it is picked. While a well is picked the bar holds its size and
-// depth instead of the outline's tools, and says when the bin has no room for all of that depth.
+// depth instead of the outline's tools, and says when the bin has no room for all of that depth. The shadow the
+// flash cast beside the part, which the trace took for tool (geometry/shadow.ts), is trimmed off the trace: Trim
+// arms the pane so that the next drag, from the tool's edge to the shadow's, names it, and two fields hold its
+// length and direction.
 import { bounds, type Ring, type Vec2 } from './geometry/pocket';
+import { cleanShadow, shadowAlong, type Shadow } from './geometry/shadow';
 import {
   cleanWells, deepenedWell, hitWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, throughWell, wellGrips, wellRing,
   wellRoom, type Well,
@@ -51,6 +55,9 @@ export interface OutlineHooks {
   change(path: BezierPath | undefined, said: string, mirrored?: boolean): void;
   /** A committed change to the part's wells. */
   wells(wells: Well[], said: string): void;
+  /** A committed change to the shadow trimmed off the part's trace (undefined: none). The part's outline goes
+   * back to the trace with it. */
+  shadow(shadow: Shadow | undefined, said: string): void;
   undo(redo: boolean): void;
 }
 
@@ -85,6 +92,13 @@ interface WellDrag {
   moved: boolean;
 }
 
+/** The line drawn across a shadow to name it: from where the pointer went down to where it is (part mm). */
+interface ShadowDrag {
+  pointer: number;
+  from: Vec2;
+  to: Vec2;
+}
+
 /** Screen = s * part + o (canvas px). */
 interface Xf { s: number; ox: number; oy: number; dpr: number }
 
@@ -100,6 +114,10 @@ const describe =(w: Well) => `${w.kind === 'circle' ? 'circle' : 'rectangle'}, $
 const sameWell = (a: Well, b: Well) => JSON.stringify(a) === JSON.stringify(b);
 /** A number field's value; an empty field is not a number. */
 const typed = (el: HTMLInputElement) => (el.value.trim() === '' ? NaN : +el.value);
+/** Show `v` in a number field; one being typed in keeps what is typed unless `force`. */
+const showIn = (el: HTMLInputElement, v: number, force: boolean) => {
+  if (force || el !== document.activeElement) el.value = trim(v);
+};
 
 export class OutlineView {
   private readonly ctx: CanvasRenderingContext2D;
@@ -129,6 +147,9 @@ export class OutlineView {
   private wells: Well[] = [];
   private well: number | null = null;
   private wellDrag: WellDrag | null = null;
+  /** Naming the part's shadow: whether the next drag draws its line, and that line while it is held. */
+  private aiming = false;
+  private shadowDrag: ShadowDrag | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly ui: {
     detail: HTMLInputElement; detailValue: HTMLElement; count: HTMLElement; status: HTMLElement;
@@ -144,6 +165,10 @@ export class OutlineView {
     wellDeeper: HTMLInputElement; wellThrough: HTMLButtonElement; wellRemove: HTMLButtonElement;
     /** In the top row: how much of the picked well's depth fits, when not all of it does. */
     wellNote: HTMLElement;
+    /** The shadow trimmed off the trace: the button that arms the pane to name it, and what is shown only with a
+     * trim or while the pane is armed: its length and direction, and the note for a trim that would leave nothing. */
+    shadowTrim: HTMLButtonElement; shadowFields: HTMLElement; shadowMm: HTMLInputElement; shadowDeg: HTMLInputElement;
+    shadowNote: HTMLElement;
     /** The controls over the top of the pane, which wrap onto more rows when it is narrow. */
     controls: HTMLElement;
   }, private readonly hooks: OutlineHooks) {
@@ -166,6 +191,9 @@ export class OutlineView {
     ui.wellDeeper.addEventListener('change', () => this.deepenWell());
     ui.wellThrough.addEventListener('click', () => this.switchThrough());
     ui.wellRemove.addEventListener('click', () => this.removeWell());
+    ui.shadowTrim.addEventListener('click', () => this.aim(!this.aiming));
+    ui.shadowMm.addEventListener('change', () => this.typeShadow());
+    ui.shadowDeg.addEventListener('change', () => this.typeShadow());
     ui.detail.addEventListener('input', () => this.detail(false));
     ui.detail.addEventListener('change', () => this.detail(true));
     ui.kind.addEventListener('click', () => this.toggleSelected());
@@ -193,6 +221,9 @@ export class OutlineView {
       this.pan = null;
       // and so does a well still held, so it cannot land on this part
       this.dropWellDrag();
+      // and a shadow being named was the other part's
+      this.aiming = false;
+      this.dropShadowDrag();
     }
     this.kit = kit;
     if (kit && kit.sheetImage !== this.imageUrl) {
@@ -331,6 +362,7 @@ export class OutlineView {
     this.ui.detail.disabled = !this.kit;
     this.ui.addCircle.disabled = this.ui.addRect.disabled = !this.kit || !p || this.wells.length >= MAX_WELLS;
     this.syncWell(false);
+    this.syncShadow(false);
   }
 
   /** The bar's tools: the picked well's size and depth (the depth off while the well goes through the base), or
@@ -345,9 +377,7 @@ export class OutlineView {
     if (focused?.hidden) this.canvas.focus({ preventScroll: true });
     this.syncNote();
     if (!w) return;
-    const show = (el: HTMLInputElement, v: number) => {
-      if (force || el !== document.activeElement) el.value = trim(v);
-    };
+    const show = (el: HTMLInputElement, v: number) => showIn(el, v, force);
     const round = w.kind === 'circle';
     wellSizeLabel.hidden = !round;
     wellBy.hidden = wellSize2.hidden = round;
@@ -389,7 +419,7 @@ export class OutlineView {
   private wheel(e: WheelEvent): void {
     if (!this.path) return;
     e.preventDefault();
-    if (this.drag || this.pan || this.wellDrag) return;
+    if (this.drag || this.pan || this.wellDrag || this.shadowDrag) return;
     this.zoomTo(this.zoom.k * wheelFactor(e.deltaY, e.deltaMode, e.ctrlKey), this.toPart(e));
   }
 
@@ -480,6 +510,84 @@ export class OutlineView {
     if (!d) return;
     this.wellDrag = null;
     if (this.canvas.hasPointerCapture(d.pointer)) this.canvas.releasePointerCapture(d.pointer);
+  }
+
+  // ---- the shadow trimmed off the trace
+  /** The shadow trimmed off the shown part's trace, if any. */
+  private shadow(): Shadow | null {
+    return cleanShadow(this.kit?.placement.shadow);
+  }
+
+  /** The shadow's controls: which are in use, its length and direction (no length without one), whether the pane
+   * is armed to name it, and the note for a trim that would leave nothing of the trace. The fields are out of the
+   * way while there is no trim and none is being named; one that goes while it has the focus hands the focus to
+   * the canvas. */
+  private syncShadow(force: boolean): void {
+    const { shadowTrim, shadowFields, shadowMm, shadowDeg, shadowNote } = this.ui;
+    const on = !!this.kit && !!this.path;
+    const s = this.shadow();
+    const focused = shadowFields.contains(document.activeElement);
+    shadowFields.hidden = !s && !this.aiming;
+    if (focused && shadowFields.hidden) this.canvas.focus({ preventScroll: true });
+    showIn(shadowMm, s?.mm ?? 0, force);
+    showIn(shadowDeg, s?.deg ?? 0, force);
+    shadowTrim.disabled = shadowMm.disabled = !on;
+    shadowDeg.disabled = !on || !s;
+    shadowTrim.setAttribute('aria-pressed', String(this.aiming));
+    shadowNote.hidden = !s || this.kit?.part.trimmed !== false;
+    this.canvas.classList.toggle('aiming', this.aiming);
+  }
+
+  /** Arm the pane, so that the next drag names the part's shadow, or let go of it again. The canvas takes the
+   * focus, so Escape lets go. */
+  private aim(on: boolean): void {
+    if (on && (!this.kit || !this.path)) return;
+    this.aiming = on;
+    this.dropShadowDrag();
+    if (on) {
+      this.selected = null;
+      this.well = null;
+      this.canvas.focus({ preventScroll: true });
+    }
+    this.say(on ? 'Drag from the tool\'s edge to the edge of its shadow. Zoom in first for a finer aim. Escape cancels.' : '');
+    this.sync();
+    this.draw();
+  }
+
+  /** Commit `next` as the shadow trimmed off the part's trace (null: none), which names it: the pane is no longer
+   * armed. The outline goes back to the trace, which is the trimmed one once it is made. */
+  private commitShadow(next: Shadow | null): void {
+    const kit = this.kit;
+    const now = this.shadow();
+    // a change that leaves the shadow as it was is no step to undo
+    if (kit && (next?.mm !== now?.mm || next?.deg !== now?.deg)) {
+      const said = `${kit.label}: ${next ? `shadow trimmed, ${trim(next.mm)} mm at ${next.deg}°` : 'shadow trim removed'}.`
+        + (kit.placement.path ? ' The outline is back to the trace.' : '');
+      this.selected = null;
+      this.aiming = false;
+      this.hooks.shadow(next ?? undefined, said);
+      this.say(said);
+    }
+    this.sync();
+    this.draw();
+  }
+
+  /** The fields were changed: the shadow takes them (an empty field keeps its value, and no length is no shadow),
+   * and they show what was kept. */
+  private typeShadow(): void {
+    const now = this.shadow();
+    const mm = typed(this.ui.shadowMm), deg = typed(this.ui.shadowDeg);
+    this.commitShadow(cleanShadow({ mm: Number.isNaN(mm) ? now?.mm ?? 0 : mm, deg: Number.isNaN(deg) ? now?.deg ?? 0 : deg }));
+    this.syncShadow(true);
+  }
+
+  /** Let go of a shadow's line still held, without committing it; the fields show the part's shadow again. */
+  private dropShadowDrag(): void {
+    const d = this.shadowDrag;
+    if (!d) return;
+    this.shadowDrag = null;
+    if (this.canvas.hasPointerCapture(d.pointer)) this.canvas.releasePointerCapture(d.pointer);
+    this.syncShadow(true);
   }
 
   // ---- edits on the selection (buttons and keys)
@@ -579,6 +687,11 @@ export class OutlineView {
       e.preventDefault();
       return;
     }
+    // and while a shadow's line is held, so it is let go on the part and in the view it was begun in
+    if (this.shadowDrag) {
+      e.preventDefault();
+      return;
+    }
     const mod = e.metaKey || e.ctrlKey;
     const n = p.anchors.length;
     const i = this.pointIndex();
@@ -601,6 +714,8 @@ export class OutlineView {
       this.say(w ? `Well ${j - n + 1} of ${m}: ${describe(w)}.` : `Point ${j + 1} of ${n}, ${p.anchors[j]!.kind}.`);
       this.sync();
       this.draw();
+    } else if (e.key === 'Escape' && this.aiming) {
+      this.aim(false);
     } else if (e.key === 'Escape') {
       if (!this.selected && this.well === null) return;
       this.selected = null;
@@ -678,10 +793,17 @@ export class OutlineView {
   }
 
   private down(e: PointerEvent): void {
-    if (this.drag || this.pan || this.wellDrag || !e.isPrimary || e.button !== 0 || !this.path) return;
+    if (this.drag || this.pan || this.wellDrag || this.shadowDrag || !e.isPrimary || e.button !== 0 || !this.path) return;
     e.preventDefault();
     this.canvas.focus({ preventScroll: true });
     const at = this.toPart(e);
+    // while the pane is armed to name a shadow, a press anywhere begins its line
+    if (this.aiming) {
+      this.shadowDrag = { pointer: e.pointerId, from: at, to: at };
+      this.canvas.setPointerCapture(e.pointerId);
+      this.draw();
+      return;
+    }
     // the picked well's grips come before the outline, a well's body after it
     const well = this.wellAt(at);
     const hit = well && well.grip !== null ? null : this.pick(at);
@@ -715,6 +837,17 @@ export class OutlineView {
       pan.moved = true;
       const mm = this.xf.dpr / this.xf.s;
       this.zoom = panned(pan.start, [dx * mm, dy * mm]);
+      this.draw();
+      return;
+    }
+    const sd = this.shadowDrag;
+    if (sd && e.pointerId === sd.pointer) {
+      sd.to = this.toPart(e);
+      // the fields give the line's length and direction while it is held, and so does the status
+      const s = shadowAlong(sd.from, sd.to);
+      showIn(this.ui.shadowMm, s?.mm ?? 0, true);
+      showIn(this.ui.shadowDeg, s?.deg ?? 0, true);
+      this.say(s ? `Shadow: ${trim(s.mm)} mm at ${s.deg}°.` : '');
       this.draw();
       return;
     }
@@ -768,6 +901,21 @@ export class OutlineView {
       }
       return;
     }
+    const sd = this.shadowDrag;
+    if (sd && e.pointerId === sd.pointer) {
+      this.dropShadowDrag();
+      const s = shadowAlong(sd.from, this.toPart(e));
+      if (!s) {
+        // a press that never moved, or barely: the pane stays armed for another go
+        this.say('That is too short to be a shadow. Drag from the tool\'s edge to the edge of its shadow.');
+        this.draw();
+        return;
+      }
+      // a line the same as the part's shadow changes nothing, and still ends the naming
+      this.aiming = false;
+      this.commitShadow(s);
+      return;
+    }
     const wd = this.wellDrag;
     if (wd && e.pointerId === wd.pointer) {
       this.dropWellDrag();
@@ -815,6 +963,13 @@ export class OutlineView {
       this.draw();
       return;
     }
+    const sd = this.shadowDrag;
+    if (sd && e.pointerId === sd.pointer) {
+      this.shadowDrag = null;
+      this.syncShadow(true);
+      this.draw();
+      return;
+    }
     const d = this.drag;
     if (!d || e.pointerId !== d.pointer) return;
     this.drag = null;
@@ -825,7 +980,8 @@ export class OutlineView {
   }
 
   private double(e: MouseEvent): void {
-    if (!this.path) return;
+    // while the pane is armed to name a shadow, presses are its line's
+    if (!this.path || this.aiming) return;
     const at = this.toPart(e);
     // as for a press, the picked well's grips come before the outline, and a well's body after it
     const well = this.wellAt(at);
@@ -857,7 +1013,8 @@ export class OutlineView {
     const kit = this.kit, path = this.path;
     if (!kit || !path) {
       canvas.dataset.points = canvas.dataset.wells = '[]';
-      canvas.dataset.well = '';
+      canvas.dataset.well = canvas.dataset.shadow = '';
+      canvas.dataset.aiming = 'false';
       this.syncZoom();
       return;
     }
@@ -1012,6 +1169,22 @@ export class OutlineView {
       ctx.strokeStyle = cWell;
       ctx.stroke();
     }
+    // the line of a shadow being named, with a dot where it began
+    const sd = this.shadowDrag;
+    if (sd) {
+      line([sd.from, sd.to], false);
+      ctx.lineWidth = 4 * dpr;
+      ctx.strokeStyle = 'rgba(255,255,255,.8)';
+      ctx.stroke();
+      ctx.lineWidth = 2 * dpr;
+      ctx.strokeStyle = cTool;
+      ctx.stroke();
+      const [x, y] = this.toScreen(sd.from);
+      ctx.beginPath();
+      ctx.arc(x, y, 3 * dpr, 0, 2 * Math.PI);
+      ctx.fillStyle = cTool;
+      ctx.fill();
+    }
     canvas.parentElement!.classList.add('ready');
     canvas.dataset.scale = String(s / dpr);
     canvas.dataset.zoom = String(+this.zoom.k.toFixed(3));
@@ -1023,5 +1196,9 @@ export class OutlineView {
     canvas.dataset.wells = JSON.stringify(this.wells.map((w) => ({ at: css([w.x, w.y]), grips: wellGrips(w).map(css), through: !!w.through })));
     canvas.dataset.well = this.well === null ? '' : String(this.well);
     canvas.dataset.mirrored = String(!!this.axis);
+    // the shadow trimmed off the trace, and whether the pane is armed to name one
+    const shadow = this.shadow();
+    canvas.dataset.shadow = shadow ? JSON.stringify(shadow) : '';
+    canvas.dataset.aiming = String(this.aiming);
   }
 }

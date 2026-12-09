@@ -72,6 +72,23 @@ back to the traced one. With **Symmetric tool** on, the outline is edited as a m
 axis (drawn dashed): edit either side and the other follows, and the two points on the axis slide along it. An
 outline edited with Symmetric off no longer takes Symmetric until it is reset.
 
+## Trimming a flash shadow
+
+The flash sits beside the lens, so a thick tool casts a hard, dark band along one side of itself, and the trace
+can take that band for tool. The pocket is then too wide on that side. In the **Outline** pane, zoom in on a
+corner of the tool where the shadow shows, press **Trim** under Shadow, and drag from the tool's edge to the edge
+of its shadow. The traced outline loses that much on that side, all along the part, and the pocket follows; the
+side away from the shadow stays where it is. Two fields then sit beside Trim with the shadow's length in mm and
+its direction in degrees (0° is to the right in the pane, 90° down), to fine-tune what the drag set; they also
+show while Trim is pressed, so a trim can be typed instead of dragged. A length of 0 puts the shadow back, and
+Escape lets go of Trim.
+
+The trim takes the same length everywhere. A real shadow is longer beside the taller parts of a tool, so pick the
+length that suits most of it and fix the rest by hand. Trim first, then edit: changing the trim puts an edited
+outline back to the trace (Cmd/Ctrl+Z undoes both together). A trim longer than the part is wide would leave
+nothing, so it is not made, and "Too long" beside the fields says so. The trim belongs to its part, is saved with
+the layout, and applies to the Trace and Layout panes, the 3D preview and every export.
+
 ## Making the pocket deeper at one spot
 
 Some tools have something sticking out of their back: a pivot bolt, an adjusting wheel, a lever. A **well** makes
@@ -107,6 +124,7 @@ the 3D preview and the STL, not in the Layout or Trace panes or the SVG and DXF 
 | Depth | How deep the tool pocket is |
 | Top fillet | Rounded lead‑in at the pocket opening |
 | Bottom round | Rounds the pocket floor into the walls |
+| Shadow trim | Takes the flash's shadow off one side of a part's traced outline: its length and direction, set by a drag across it (Outline pane) |
 | Wells | Deeper spots in a part's pocket floor, each a circle or a rectangle, for whatever sticks out of the tool's back; **Through** makes one a hole out of the bin's underside (Outline pane) |
 | Holes | Base holes per gridfinity cell corner: 6×2 mm magnets (6.5 × 2.4 mm), M3 screws (3 × 6 mm) or both |
 | Corners only | Puts the holes only at the bin's four outer corners |

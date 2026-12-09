@@ -539,8 +539,8 @@ function kitParts(scale = 0.3) {
   }));
 }
 
-/** Store the two-part kit in IndexedDB, reload, and select it. */
-async function openKit(page: Page): Promise<void> {
+/** Store the two-part kit (its parts at `scale`) in IndexedDB, reload, and select it. */
+async function openKit(page: Page, scale = 0.3): Promise<void> {
   await open(page); // the app has made its store
   await page.evaluate(async ({ id, parts }) => {
     const sheetViewJpeg = await (await fetch('presets/studfinder-sheet.jpg')).blob();
@@ -562,7 +562,7 @@ async function openKit(page: Page): Promise<void> {
         tx.onerror = () => reject(tx.error);
       };
     });
-  }, { id: KIT, parts: kitParts() });
+  }, { id: KIT, parts: kitParts(scale) });
   await page.reload();
   await open(page);
   await page.locator('#tool').selectOption(KIT);
@@ -2107,5 +2107,174 @@ test('outline: the note that a well does not fit stays in sight in a narrow pane
   await page.locator('#outlineWellDeeper').fill('1');
   await page.keyboard.press('Enter');
   await expect(note).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+// ---- the shadow trim: the flash shadow a trace took for tool, taken off the part's outline in the Outline pane
+type SentShadow = { mm: number; deg: number };
+/** The shadow of placement `i` in the layout last sent with an outline request. */
+const sentShadow = async (page: Page, i = 0) =>
+  ((await lastLayout(page))?.placements[i] as (SentPlacement & { shadow?: SentShadow }) | undefined)?.shadow;
+
+test('outline: a shadow is trimmed by a drag and by its fields, and undo takes it back', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  const canvas = page.locator('#outlineCanvas');
+  const status = page.locator('#outlineStatus');
+  const trim = page.locator('#outlineShadowTrim');
+  const mm = page.locator('#outlineShadowMm');
+  const deg = page.locator('#outlineShadowDeg');
+  // no trim to begin with, so its fields are out of the way
+  await expect(trim).toBeEnabled();
+  await expect(trim).toHaveAttribute('aria-pressed', 'false');
+  await expect(mm).toBeHidden();
+  await expect(deg).toBeHidden();
+  await expect(page.locator('#outlineShadowNote')).toBeHidden();
+  expect((await sentShadow(page)) ?? null).toBeNull();
+  const [width] = await pocketSize(page);
+  const controls = async () => (await page.locator('#outlineTop').boundingBox())!.height;
+  const rows = await controls();
+
+  // Trim arms the canvas and shows the fields (no length, and no direction to set); Escape lets go of it again
+  await trim.click();
+  await expect(trim).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas).toHaveAttribute('data-aiming', 'true');
+  await expect(status).toContainText('Drag from the tool\'s edge to the edge of its shadow.');
+  await expect(mm).toHaveValue('0');
+  await expect(deg).toBeDisabled();
+  await canvas.focus();
+  await page.keyboard.press('Escape');
+  await expect(trim).toHaveAttribute('aria-pressed', 'false');
+  await expect(canvas).toHaveAttribute('data-aiming', 'false');
+  await expect(mm).toBeHidden();
+
+  // armed, a drag names the shadow wherever it starts, here on one of the outline's points: 3 mm to the right
+  await trim.click();
+  const s = await scaleOf(page);
+  const from = (await outlinePoints(page))[2]!;
+  await drag(page, from, { x: from.x + 3 * s, y: from.y }, async () => {
+    // while the line is held the fields give its length and direction, and nothing is sent yet
+    await expect.poll(async () => Math.abs(Number(await mm.inputValue()) - 3)).toBeLessThanOrEqual(0.3);
+    await expect(deg).toHaveValue('0');
+    expect((await sentShadow(page)) ?? null).toBeNull();
+  });
+  await expect.poll(async () => (await sentShadow(page))?.deg).toBe(0);
+  const dragged = (await sentShadow(page))!.mm;
+  expect(Math.abs(dragged - 3)).toBeLessThanOrEqual(0.3);
+  await expect(trim).toHaveAttribute('aria-pressed', 'false');
+  await expect(mm).toHaveValue(String(dragged));
+  await expect(deg).toBeEnabled();
+  await expect(deg).toHaveValue('0');
+  await expect(status).toHaveText(`Part 1: shadow trimmed, ${dragged} mm at 0°.`);
+  await expect(canvas).toHaveAttribute('data-shadow', JSON.stringify({ mm: dragged, deg: 0 }));
+  // the outline does not move for the fields, nor for the note of a well that is too deep, picked on a trimmed part
+  expect(await controls()).toBe(rows);
+  await page.locator('#outlineAddCircle').click();
+  await expect(page.locator('#outlineWellNote')).toHaveText('Only 1.05 mm fits');
+  expect(await controls()).toBe(rows);
+  await undo(page);
+  await expect(page.locator('#outlineWellNote')).toBeHidden();
+  // the point it started on was not dragged, so nothing was edited: the pocket is the trimmed trace's, narrower
+  expect((await sentPath(page)) ?? null).toBeNull();
+  await expect.poll(async () => Math.abs(width - (await pocketSize(page))[0] - dragged)).toBeLessThan(0.6);
+  await page.screenshot({ path: test.info().outputPath('outline-shadow.png') });
+
+  // the fields change it: out of range is brought within it, and an empty field changes nothing
+  await fillField(page, 'outlineShadowMm', '2');
+  await expect.poll(async () => (await sentShadow(page)) ?? null).toEqual({ mm: 2, deg: 0 });
+  await expect(status).toHaveText('Part 1: shadow trimmed, 2 mm at 0°.');
+  await fillField(page, 'outlineShadowDeg', '90');
+  await expect.poll(async () => (await sentShadow(page)) ?? null).toEqual({ mm: 2, deg: 90 });
+  await expect(status).toHaveText('Part 1: shadow trimmed, 2 mm at 90°.');
+  await fillField(page, 'outlineShadowMm', '99');
+  await expect.poll(async () => (await sentShadow(page)) ?? null).toEqual({ mm: 20, deg: 90 });
+  await expect(mm).toHaveValue('20');
+  await fillField(page, 'outlineShadowDeg', '-90');
+  await expect.poll(async () => (await sentShadow(page)) ?? null).toEqual({ mm: 20, deg: 270 });
+  await expect(deg).toHaveValue('270');
+  await fillField(page, 'outlineShadowMm', '');
+  await expect(mm).toHaveValue('20');
+  // nothing changed, so nothing was added to undo: undo steps back through the changes, and redo forward
+  await undo(page);
+  await expect.poll(async () => (await sentShadow(page)) ?? null).toEqual({ mm: 20, deg: 90 });
+  await expect(deg).toHaveValue('90');
+  await undo(page);
+  await expect.poll(async () => (await sentShadow(page)) ?? null).toEqual({ mm: 2, deg: 90 });
+  await expect(mm).toHaveValue('2');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(async () => (await sentShadow(page)) ?? null).toEqual({ mm: 20, deg: 90 });
+
+  // an edited outline gives way to the trimmed trace (here one refitted with the Detail slider), in one undo step
+  await page.locator('#outlineDetail').evaluate((el: HTMLInputElement) => {
+    el.value = '1';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect.poll(async () => (await sentPath(page)) ?? null).not.toBeNull();
+  await fillField(page, 'outlineShadowMm', '2.5');
+  await expect.poll(async () => (await sentShadow(page))?.mm).toBe(2.5);
+  expect((await sentPath(page)) ?? null).toBeNull();
+  await expect(status).toHaveText('Part 1: shadow trimmed, 2.5 mm at 90°. The outline is back to the trace.');
+  await undo(page);
+  await expect.poll(async () => (await sentPath(page)) ?? null).not.toBeNull();
+  expect((await sentShadow(page))?.mm).toBe(20);
+
+  // a length of 0 removes the trim, and its fields go
+  await fillField(page, 'outlineShadowMm', '0');
+  await expect.poll(async () => (await lastLayout(page)) !== null && !(await sentShadow(page))).toBe(true);
+  await expect(status).toHaveText('Part 1: shadow trim removed. The outline is back to the trace.');
+  await expect(mm).toBeHidden();
+  await expect(deg).toBeHidden();
+  await expect(canvas).toHaveAttribute('data-shadow', '');
+  // typed rather than dragged: Trim brings the fields, and a length typed into them is a trim to the right
+  await trim.click();
+  await fillField(page, 'outlineShadowMm', '1.5');
+  await expect.poll(async () => (await sentShadow(page)) ?? null).toEqual({ mm: 1.5, deg: 0 });
+  await expect(trim).toHaveAttribute('aria-pressed', 'false');
+  await expect(deg).toBeEnabled();
+  await undo(page);
+  await expect.poll(async () => (await lastLayout(page)) !== null && !(await sentShadow(page))).toBe(true);
+  await expect.poll(async () => Math.abs((await pocketSize(page))[0] - width)).toBeLessThan(0.05);
+  await expect(page.locator('#exp')).toHaveText(/Export STL/, { timeout: 60_000 });
+  expect(errors).toEqual([]);
+});
+
+test('a kit part keeps its shadow trim through a reload, and is told when a trim leaves nothing', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  // parts 15 and 17 mm wide
+  await openKit(page, 0.2);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await expect(page.locator('#outlineParts [aria-selected=true]')).toHaveText('Part 1');
+  const note = page.locator('#outlineShadowNote');
+  // longer than the part is wide: nothing would be left, so the trace stays and the pane says so
+  await page.locator('#outlineShadowTrim').click();
+  await fillField(page, 'outlineShadowMm', '20');
+  await expect.poll(async () => (await sentShadow(page, 0)) ?? null).toEqual({ mm: 20, deg: 0 });
+  await expect(note).toBeVisible();
+  await expect(note).toHaveText('Too long');
+  await fillField(page, 'outlineShadowMm', '2');
+  await expect.poll(async () => (await sentShadow(page, 0)) ?? null).toEqual({ mm: 2, deg: 0 });
+  await expect(note).toBeHidden();
+  // the other part has no trim of its own
+  await page.locator('#outlineParts [role=option]').nth(1).click();
+  await expect(page.locator('#outlineParts [aria-selected=true]')).toHaveText('Part 2');
+  await expect(page.locator('#outlineShadowMm')).toBeHidden();
+  // the layout is saved half a second after its last change
+  await page.waitForTimeout(700);
+  await page.reload();
+  await open(page);
+  await page.locator('#tool').selectOption(KIT);
+  await expect(page.locator('#exp')).toBeEnabled({ timeout: 60_000 });
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineParts [aria-selected=true]')).toHaveText('Part 1');
+  await expect(page.locator('#outlineShadowMm')).toHaveValue('2');
+  await expect(page.locator('#outlineShadowDeg')).toHaveValue('0');
+  await expect.poll(async () => (await sentShadow(page, 0)) ?? null).toEqual({ mm: 2, deg: 0 });
+  expect((await sentShadow(page, 1)) ?? null).toBeNull();
   expect(errors).toEqual([]);
 });
