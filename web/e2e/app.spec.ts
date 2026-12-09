@@ -1546,6 +1546,160 @@ test('outline: a well is added, moved and resized, and undo takes each step back
   expect(errors).toEqual([]);
 });
 
+test('outline: a rectangle well is turned by its handle or its field, and snaps to the centre line', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  const canvas = page.locator('#outlineCanvas');
+  const status = page.locator('#outlineStatus');
+  const field = page.locator('#outlineWellTurn');
+  type P = { x: number; y: number };
+  /** Each well's middle, angle and turn handle on the canvas (page px), and the centre line: two of its points
+   * and its angle; null while it is not drawn. */
+  const drawn = async () => {
+    const box = (await canvas.boundingBox())!;
+    const px = ([x, y]: [number, number]): P => ({ x: box.x + x, y: box.y + y });
+    const wells = JSON.parse((await canvas.getAttribute('data-wells')) ?? '[]') as { at: [number, number]; rot: number; turn: [number, number] | null }[];
+    const g = await canvas.getAttribute('data-guide');
+    const line = g ? JSON.parse(g) as { at: [[number, number], [number, number]]; deg: number } : null;
+    return {
+      wells: wells.map((w) => ({ at: px(w.at), rot: w.rot, turn: w.turn && px(w.turn) })),
+      line: line && { a: px(line.at[0]), b: px(line.at[1]), deg: line.deg },
+    };
+  };
+  /** How far `q` is from the line through `a` and `b` (px). */
+  const off = (q: P, { a, b }: { a: P; b: P }) => Math.abs((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x)) / Math.hypot(b.x - a.x, b.y - a.y);
+  /** The handle dragged to where it stands when the well is turned to `deg`, with Alt held if `free`. */
+  const turnTo = async (deg: number, free = false, hold?: () => Promise<void>) => {
+    const { at, turn } = (await drawn()).wells[0]!;
+    const r = Math.hypot(turn!.x - at.x, turn!.y - at.y), t = (deg * Math.PI) / 180;
+    if (free) await page.keyboard.down('Alt');
+    await drag(page, turn!, { x: at.x + r * Math.sin(t), y: at.y - r * Math.cos(t) }, hold);
+    if (free) await page.keyboard.up('Alt');
+  };
+  const rot = async () => (await drawn()).wells[0]!.rot;
+  const sentRot = async () => ((await sentWells(page))?.[0] as (SentWell & { rot?: number }) | undefined)?.rot ?? 0;
+
+  // Symmetric is off and no well is picked: no centre line
+  await expect(canvas).toHaveAttribute('data-mirrored', 'false');
+  expect((await drawn()).line).toBeNull();
+
+  // a rectangle, made long so its handle is far from its middle: upright, its handle above it, the line drawn
+  await page.locator('#outlineAddRect').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  await page.locator('#outlineWellSize2').fill('40');
+  await page.locator('#outlineWellSize2').press('Enter');
+  await expect.poll(async () => (await sentWells(page))![0]!.h).toBe(40);
+  await expect(field).toBeVisible();
+  await expect(field).toHaveValue('0');
+  let d = await drawn();
+  expect(d.wells[0]!.rot).toBe(0);
+  expect(Math.abs(d.wells[0]!.turn!.x - d.wells[0]!.at.x)).toBeLessThan(0.5);
+  expect(d.wells[0]!.turn!.y).toBeLessThan(d.wells[0]!.at.y - 20 * (await scaleOf(page)));
+  expect(d.line).not.toBeNull();
+  const axis = d.line!.deg;
+  expect(Math.abs(axis)).toBeLessThan(10);
+  const snapped = Math.round(axis * 100) / 100;
+
+  // turned freely, well away from the line's angle
+  await turnTo(40);
+  expect(Math.abs(await rot() - 40)).toBeLessThan(1.5);
+  await expect(status).toHaveText(/^Well 1 turned to [\d.]+°\.$/);
+  await expect.poll(sentRot).toBe(await rot());
+  await expect(field).toHaveValue(String(await rot()));
+
+  // let go within a few degrees of the line, it lies along it; the line is drawn solid while it is held there
+  await turnTo(axis + 3, false, async () => expect(canvas).toHaveAttribute('data-snapped', 'true'));
+  expect(await rot()).toBe(snapped);
+  await expect(canvas).toHaveAttribute('data-snapped', 'false');
+  await expect(status).toHaveText(`Well 1 turned to ${snapped}°, along the centre line.`);
+  await expect.poll(sentRot).toBe(snapped);
+
+  // with Alt it turns freely there
+  await turnTo(axis + 3, true, async () => expect(canvas).toHaveAttribute('data-snapped', 'false'));
+  expect(await rot()).not.toBe(snapped);
+  expect(Math.abs(await rot() - (axis + 3))).toBeLessThan(1.5);
+  const free = await rot();
+
+  // and it snaps square to the line as well
+  await turnTo(axis + 87);
+  expect(await rot()).toBe(Math.round((axis + 90 > 90 ? axis - 90 : axis + 90) * 100) / 100);
+  await expect(status).toHaveText(/^Well 1 turned to -?[\d.]+°, square to the centre line\.$/);
+
+  // undo stands it as it was before, and a typed angle is taken as typed
+  await undo(page);
+  await expect.poll(rot).toBe(free);
+  await expect.poll(sentRot).toBe(free);
+  await page.mouse.click((await drawn()).wells[0]!.at.x, (await drawn()).wells[0]!.at.y);
+  await field.fill('25');
+  await field.press('Enter');
+  await expect.poll(sentRot).toBe(25);
+  await expect(status).toHaveText('Well 1 turned to 25°.');
+  expect(await rot()).toBe(25);
+  await field.fill('130');
+  await field.press('Enter');
+  await expect(field).toHaveValue('-50');
+  await expect.poll(sentRot).toBe(-50);
+
+  // moved 5 mm off the line with the keys, which do not snap
+  const s = await scaleOf(page);
+  await canvas.focus();
+  for (let k = 0; k < 5; k++) await page.keyboard.press('Shift+ArrowRight');
+  d = await drawn();
+  const away = off(d.wells[0]!.at, d.line!);
+  expect(away).toBeGreaterThan(3 * s);
+  // dragged to within 3 px of the line with Alt held, it stays where it is put
+  const side = d.wells[0]!.at.x > (d.line!.a.x + d.line!.b.x) / 2 ? 1 : -1;
+  await page.keyboard.down('Alt');
+  await drag(page, d.wells[0]!.at, { x: d.wells[0]!.at.x - side * (away - 3), y: d.wells[0]!.at.y }, async () => expect(canvas).toHaveAttribute('data-snapped', 'false'));
+  await page.keyboard.up('Alt');
+  d = await drawn();
+  expect(off(d.wells[0]!.at, d.line!)).toBeGreaterThan(1.5);
+  expect(off(d.wells[0]!.at, d.line!)).toBeLessThan(5);
+  await expect(status).toHaveText('Well 1 moved.');
+  // without Alt, a drag that ends as near puts its middle on the line
+  await drag(page, d.wells[0]!.at, { x: d.wells[0]!.at.x + side * 6, y: d.wells[0]!.at.y + 9 });
+  d = await drawn();
+  expect(off(d.wells[0]!.at, d.line!)).toBeGreaterThan(5);
+  const near = off(d.wells[0]!.at, d.line!);
+  await drag(page, d.wells[0]!.at, { x: d.wells[0]!.at.x - side * (near - 3), y: d.wells[0]!.at.y }, async () => expect(canvas).toHaveAttribute('data-snapped', 'true'));
+  d = await drawn();
+  expect(off(d.wells[0]!.at, d.line!)).toBeLessThan(0.2);
+  await expect(status).toHaveText('Well 1 moved onto the centre line.');
+  await page.screenshot({ path: test.info().outputPath('outline-well-turned.png') });
+
+  // a circle has no angle: no handle and no field
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(2);
+  await expect(field).toBeHidden();
+  d = await drawn();
+  expect(d.wells[1]!.turn).toBeNull();
+  expect(d.wells[0]!.turn).toBeNull();
+  await page.locator('#outlineWellRemove').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+
+  // nothing picked, the line goes; with Symmetric on it is there as the outline's mirror axis
+  await canvas.focus();
+  await page.keyboard.press('Escape');
+  await expect(canvas).toHaveAttribute('data-guide', '');
+  await page.locator('#sym').check();
+  await expect(canvas).toHaveAttribute('data-mirrored', 'true');
+  await expect(canvas).not.toHaveAttribute('data-guide', '');
+  // that axis is tilted, and the rectangle snaps to its tilt
+  d = await drawn();
+  const tilt = d.line!.deg;
+  expect(Math.abs(tilt)).toBeGreaterThan(0.5);
+  await page.mouse.click(d.wells[0]!.at.x, d.wells[0]!.at.y);
+  await expect.poll(() => selectedWell(page)).toBe('0');
+  await turnTo(tilt - 3);
+  expect(await rot()).toBe(tilt);
+  await expect(status).toHaveText(`Well 1 turned to ${tilt}°, along the centre line.`);
+  await expect.poll(sentRot).toBe(tilt);
+  expect(errors).toEqual([]);
+});
+
 test('outline: a well drag held while the part changes does not land on the next part', async ({ page }) => {
   const errors = pageErrors(page);
   await recordOutlines(page);

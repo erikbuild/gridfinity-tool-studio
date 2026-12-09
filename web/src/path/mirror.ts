@@ -41,7 +41,7 @@ export function mirrorVec(a: Axis, v: Vec2): Vec2 {
 const across = (a: Axis): Vec2 => rotate([[1, 0]], a.deg)[0]!;
 
 /** The point on the axis nearest to `p`. */
-const ontoAxis = (a: Axis, p: Vec2): Vec2 => fromAxis(a, [0, toAxis(a, p)[1]]);
+export const ontoAxis = (a: Axis, p: Vec2): Vec2 => fromAxis(a, [0, toAxis(a, p)[1]]);
 
 /** The whole outline from its half. */
 export function fullFromHalf(a: Axis, half: BezierPath): BezierPath {

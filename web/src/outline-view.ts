@@ -8,24 +8,27 @@
 // steps (zoom.ts); the percentage, or a double-click on an empty spot, fits the part to the pane again. A drag on an
 // empty spot pans a zoomed view, and a click there deselects. The part's wells (geometry/well.ts), the deeper spots
 // in its pocket's floor, are drawn over the photo: one is added with the buttons, picked with a click, moved by
-// its body and resized by the grips it shows while it is picked. While a well is picked the bar holds its size and
-// depth instead of the outline's tools, and says when the bin has no room for all of that depth. The shadow the
-// flash cast beside the part, which the trace took for tool (geometry/shadow.ts), is trimmed off the trace: Trim
-// arms the pane so that the next drag, from the tool's edge to the shadow's, names it, and two fields hold its
-// length and direction.
+// its body and resized by the grips it shows while it is picked; a picked rectangle is turned by a round handle
+// above it. While a well is picked the part's centre line is drawn: a well dragged near it lands on it, and one
+// turned near its angle lies along it or square to it (Alt for neither). While a well is picked the bar holds its
+// size, angle and depth instead of the outline's tools, and says when the bin has no room for all of that depth.
+// The shadow the flash cast beside the part, which the trace took for tool (geometry/shadow.ts), is trimmed off the
+// trace: Trim arms the pane so that the next drag, from the tool's edge to the shadow's, names it, and two fields
+// hold its length and direction.
 import { bounds, type Ring, type Vec2 } from './geometry/pocket';
 import { cleanShadow, shadowAlong, type Shadow } from './geometry/shadow';
 import {
-  cleanWells, deepenedWell, hitWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, throughWell, wellGrips, wellRing,
-  wellRoom, type Well,
+  cleanWells, deepenedWell, hitWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, throughWell, turnedWell, wellGrips,
+  wellRing, wellRoom, wellTurnHandle, type Well,
 } from './geometry/well';
-import type { Placement } from './kit';
+import { AXIS_SCORE, type Placement } from './kit';
+import { snapRot } from './layout-view';
 import { flatten, flattenCubic, insertAnchor, nearest, nearestOnCubic, segment, straightenSegment, type BezierPath } from './path/bezier';
 import { bendSegment, deleteAnchor, isValid, moveAnchor, moveHandle, refit, roundCorner, toggleKind } from './path/edit';
 import { FIT } from './path/fit';
 import {
   fitHalf, fullFromHalf, halfFromFull, mapAnchor, mirrorBend, mirrorDelete, mirrorInsert, mirrorMoveAnchor, mirrorMoveHandle,
-  mirrorRound, mirrorStraighten, mirrorToggle, type Axis,
+  mirrorRound, mirrorStraighten, mirrorToggle, ontoAxis, type Axis,
 } from './path/mirror';
 import type { PartTrace } from './worker/protocol';
 import { clampZoom, MAX_ZOOM, panned, steppedZoom, wheelFactor, zoomAbout, type Zoom } from './zoom';
@@ -34,6 +37,13 @@ import { clampZoom, MAX_ZOOM, panned, steppedZoom, wheelFactor, zoomAbout, type 
 const HIT_POINT = 9;
 const HIT_HANDLE = 8;
 const HIT_LINE = 7;
+/** A picked rectangle well's turn handle: how far beyond the well's edge it sits, its radius and its hit radius
+ * (css px). */
+const TURN_GAP = 20;
+const TURN_R = 5;
+const TURN_HIT = 12;
+/** A dragged well's middle lands on the centre line from this near it (css px). */
+const SNAP_LINE = 6;
 /** The fitted view of whatever part is shown: drawing puts its middle on the part. */
 const FITTED: Zoom = { k: 1, centre: [0, 0] };
 
@@ -81,15 +91,19 @@ interface Pan {
   moved: boolean;
 }
 
-/** A press on a well: dragged by its body it moves, by one of its grips (`grip` its index) it is resized. */
+/** A press on a well: dragged by its body it moves, by one of its grips (`grip` its index) it is resized, by its
+ * turn handle it turns. */
 interface WellDrag {
   pointer: number;
   i: number;
-  grip: number | null;
-  /** The wells and the pointer (part mm) when it went down. */
+  grip: number | 'turn' | null;
+  /** The wells and the pointer (part mm) when it went down, and the pointer now. */
   start: Well[];
   from: Vec2;
+  at: Vec2;
   moved: boolean;
+  /** Turning: the quarter turn from the centre line the well is held at, or null while it turns freely. */
+  held: number | null;
 }
 
 /** The line drawn across a shadow to name it: from where the pointer went down to where it is (part mm). */
@@ -108,8 +122,10 @@ const trim = (v: number) => String(+v.toFixed(2));
 const sizeOf = (w: Well) => (w.kind === 'circle' ? `${trim(w.d)} mm across` : `${trim(w.w)} × ${trim(w.h)} mm`);
 /** A well's depth in words. */
 const depthOf = (w: Well) => (w.through ? 'through the base' : `${trim(w.deeper)} mm deeper`);
-/** A well in words: its shape, size and depth. */
-const describe =(w: Well) => `${w.kind === 'circle' ? 'circle' : 'rectangle'}, ${sizeOf(w)}, ${depthOf(w)}`;
+/** How far a well is turned (degrees): a circle, and an upright rectangle, not at all. */
+const rotOf = (w: Well) => (w.kind === 'rect' && w.rot) || 0;
+/** A well in words: its shape, size, angle if it is turned, and depth. */
+const describe =(w: Well) => `${w.kind === 'circle' ? 'circle' : 'rectangle'}, ${sizeOf(w)}, ${rotOf(w) ? `turned ${trim(rotOf(w))}°, ` : ''}${depthOf(w)}`;
 /** Whether two wells are the same shape, size, place and depth. */
 const sameWell = (a: Well, b: Well) => JSON.stringify(a) === JSON.stringify(b);
 /** A number field's value; an empty field is not a number. */
@@ -147,6 +163,8 @@ export class OutlineView {
   private wells: Well[] = [];
   private well: number | null = null;
   private wellDrag: WellDrag | null = null;
+  /** Whether the well being dragged is held on the centre line, or along or square to it. */
+  private snapped = false;
   /** Naming the part's shadow: whether the next drag draws its line, and that line while it is held. */
   private aiming = false;
   private shadowDrag: ShadowDrag | null = null;
@@ -159,9 +177,10 @@ export class OutlineView {
     addCircle: HTMLButtonElement; addRect: HTMLButtonElement;
     /** The bar's two sets of tools: the outline's, and the picked well's (shown in their place). */
     pointTools: HTMLElement; wellTools: HTMLElement;
-    /** The picked well's diameter or width (with its "Ø"), the "×" and length a rectangle adds, its depth, and
-     * the switch that cuts it through the base instead. */
+    /** The picked well's diameter or width (with its "Ø"), the "×" and length a rectangle adds, a rectangle's
+     * angle (in the field it has to itself), its depth, and the switch that cuts it through the base instead. */
     wellSize: HTMLInputElement; wellSizeLabel: HTMLElement; wellBy: HTMLElement; wellSize2: HTMLInputElement;
+    wellTurn: HTMLInputElement; wellTurnField: HTMLElement;
     wellDeeper: HTMLInputElement; wellThrough: HTMLButtonElement; wellRemove: HTMLButtonElement;
     /** In the top row: how much of the picked well's depth fits, when not all of it does. */
     wellNote: HTMLElement;
@@ -188,6 +207,7 @@ export class OutlineView {
     ui.addRect.addEventListener('click', () => this.addWell('rect'));
     ui.wellSize.addEventListener('change', () => this.sizeWell());
     ui.wellSize2.addEventListener('change', () => this.sizeWell());
+    ui.wellTurn.addEventListener('change', () => this.turnWell());
     ui.wellDeeper.addEventListener('change', () => this.deepenWell());
     ui.wellThrough.addEventListener('click', () => this.switchThrough());
     ui.wellRemove.addEventListener('click', () => this.removeWell());
@@ -369,7 +389,7 @@ export class OutlineView {
    * the outline's when none is picked, and the note on that depth. A field being typed in keeps what is typed
    * unless `force`. A control that goes out of sight while it has the focus hands the focus to the canvas. */
   private syncWell(force: boolean): void {
-    const { pointTools, wellTools, wellSize, wellSizeLabel, wellBy, wellSize2, wellDeeper, wellThrough } = this.ui;
+    const { pointTools, wellTools, wellSize, wellSizeLabel, wellBy, wellSize2, wellTurn, wellTurnField, wellDeeper, wellThrough } = this.ui;
     const w = this.kit && this.well !== null ? this.wells[this.well] : undefined;
     const focused = [pointTools, wellTools].find((el) => el.contains(document.activeElement));
     pointTools.hidden = !!w;
@@ -384,6 +404,8 @@ export class OutlineView {
     wellSize.setAttribute('aria-label', round ? 'Well diameter in mm' : 'Well width in mm');
     show(wellSize, round ? w.d : w.w);
     if (!round) show(wellSize2, w.h);
+    wellTurnField.hidden = round;
+    if (!round) show(wellTurn, rotOf(w));
     show(wellDeeper, w.deeper);
     wellDeeper.disabled = !!w.through;
     wellThrough.setAttribute('aria-pressed', String(!!w.through));
@@ -475,6 +497,12 @@ export class OutlineView {
     this.syncWell(true);
   }
 
+  /** The angle field was changed: the picked rectangle takes it, and the field shows what it kept. */
+  private turnWell(): void {
+    this.editWell((w) => turnedWell(w, typed(this.ui.wellTurn)), (w, i) => `Well ${i + 1} turned to ${trim(rotOf(w))}°.`);
+    this.syncWell(true);
+  }
+
   /** What a change to the picked well's depth is reported as: the depth, and what of it does not fit. */
   private saidDepth(w: Well, i: number): string {
     const fit = this.wellFit(w);
@@ -504,11 +532,71 @@ export class OutlineView {
     return hitWell(this.wells, at, this.well, (HIT_HANDLE * this.xf.dpr) / this.xf.s);
   }
 
+  /** The line wells snap to, drawn while one is picked: the mirror axis the outline is edited about, else the
+   * axis the part snaps by in the Layout pane (its mirror axis when it is symmetric enough, else an upright line
+   * through the same centre). */
+  private guide(): Axis | null {
+    const part = this.kit?.part;
+    if (this.axis || !part) return this.axis;
+    return part.symmetryScore >= AXIS_SCORE ? part.mirror : { deg: part.axisDeg, offset: 0, centre: part.mirror.centre };
+  }
+
+  /** The picked well's turn handle (part mm): null unless a rectangle is picked. */
+  private turnHandle(): Vec2 | null {
+    const w = this.well === null ? undefined : this.wells[this.well];
+    return w ? wellTurnHandle(w, (TURN_GAP * this.xf.dpr) / this.xf.s) : null;
+  }
+
+  /** The picked well's turn handle as drawn: where it is, and the middle of the well's edge its stem starts from.
+   * While it is dragged past a quarter turn the well's angle folds back, and the handle stays on the pointer's
+   * side of the well. */
+  private turnHandleShown(): { at: Vec2; from: Vec2 } | null {
+    const w = this.well === null ? undefined : this.wells[this.well];
+    const at = this.turnHandle();
+    const from = w && wellTurnHandle(w, 0);
+    if (!w || !at || !from) return null;
+    const wd = this.wellDrag;
+    const across = wd?.grip === 'turn' && (at[0] - w.x) * (wd.at[0] - w.x) + (at[1] - w.y) * (wd.at[1] - w.y) < 0;
+    const flip = (q: Vec2): Vec2 => (across ? [2 * w.x - q[0], 2 * w.y - q[1]] : q);
+    return { at: flip(at), from: flip(from) };
+  }
+
+  /** Whether `at` (part mm) is on the picked well's turn handle. */
+  private onTurnHandle(at: Vec2): boolean {
+    const h = this.turnHandle();
+    return !!h && (Math.hypot(at[0] - h[0], at[1] - h[1]) * this.xf.s) / this.xf.dpr <= TURN_HIT;
+  }
+
+  /** The well a drag holds, as the drag leaves it with the pointer where it is: moved, resized or turned. Unless
+   * `free`, a moved well's middle lands on the centre line when it comes near, and a turned one lies along the
+   * line or square to it when it comes near that; `snapped` says whether it is held so. */
+  private draggedWell(wd: WellDrag, free: boolean): Well {
+    const w = wd.start[wd.i]!;
+    const guide = this.guide();
+    this.snapped = false;
+    if (wd.grip === 'turn') {
+      const angle = (q: Vec2) => (Math.atan2(q[1] - w.y, q[0] - w.x) * 180) / Math.PI;
+      const s = snapRot(rotOf(w) + angle(wd.at) - angle(wd.from), -(guide?.deg ?? 0), wd.held, free);
+      wd.held = s.snapped;
+      this.snapped = s.snapped !== null;
+      return turnedWell(w, s.rot);
+    }
+    if (wd.grip !== null) return resizeWell(w, wd.grip, wd.at);
+    const to: Vec2 = [w.x + wd.at[0] - wd.from[0], w.y + wd.at[1] - wd.from[1]];
+    const on = guide && !free ? ontoAxis(guide, to) : null;
+    const near = !!on && (Math.hypot(on[0] - to[0], on[1] - to[1]) * this.xf.s) / this.xf.dpr <= SNAP_LINE;
+    const next = moveWell(w, near ? on! : to, bounds(this.kit!.part.pocket));
+    // a well the pocket's box keeps off the line is not on it
+    this.snapped = near && Math.hypot(next.x - on![0], next.y - on![1]) < 0.01;
+    return next;
+  }
+
   /** Let go of a well still held, without committing where it was dragged to. */
   private dropWellDrag(): void {
     const d = this.wellDrag;
     if (!d) return;
     this.wellDrag = null;
+    this.snapped = false;
     if (this.canvas.hasPointerCapture(d.pointer)) this.canvas.releasePointerCapture(d.pointer);
   }
 
@@ -804,13 +892,13 @@ export class OutlineView {
       this.draw();
       return;
     }
-    // the picked well's grips come before the outline, a well's body after it
-    const well = this.wellAt(at);
+    // the picked well's turn handle and grips come before the outline, a well's body after it
+    const well = this.onTurnHandle(at) ? { i: this.well!, grip: 'turn' as const } : this.wellAt(at);
     const hit = well && well.grip !== null ? null : this.pick(at);
     if (!hit && well) {
       this.selected = null;
       this.well = well.i;
-      this.wellDrag = { pointer: e.pointerId, i: well.i, grip: well.grip, start: this.wells, from: at, moved: false };
+      this.wellDrag = { pointer: e.pointerId, i: well.i, grip: well.grip, start: this.wells, from: at, at, moved: false, held: null };
       this.canvas.setPointerCapture(e.pointerId);
       this.sync();
       this.draw();
@@ -856,9 +944,8 @@ export class OutlineView {
       const to = this.toPart(e);
       if (!wd.moved && Math.hypot(to[0] - wd.from[0], to[1] - wd.from[1]) * this.xf.s / this.xf.dpr < 2) return;
       wd.moved = true;
-      const w = wd.start[wd.i]!;
-      const next = wd.grip === null ? moveWell(w, [w.x + to[0] - wd.from[0], w.y + to[1] - wd.from[1]], bounds(this.kit!.part.pocket))
-        : resizeWell(w, wd.grip, to);
+      wd.at = to;
+      const next = this.draggedWell(wd, e.altKey);
       this.wells = wd.start.map((q, k) => (k === wd.i ? next : q));
       this.draw();
       return;
@@ -918,10 +1005,14 @@ export class OutlineView {
     }
     const wd = this.wellDrag;
     if (wd && e.pointerId === wd.pointer) {
+      const onLine = this.snapped;
       this.dropWellDrag();
       // a press that never moved only picked the well, and a drag back to where it began changed nothing
       const now = this.wells[wd.i]!;
-      if (wd.moved && !sameWell(now, wd.start[wd.i]!)) this.commitWells(this.wells, wd.grip === null ? `Well ${wd.i + 1} moved.` : `Well ${wd.i + 1}: ${sizeOf(now)}.`);
+      const said = wd.grip === 'turn' ? `Well ${wd.i + 1} turned to ${trim(rotOf(now))}°${wd.held === null ? '' : `, ${wd.held % 180 === 0 ? 'along' : 'square to'} the centre line`}.`
+        : wd.grip === null ? `Well ${wd.i + 1} moved${onLine ? ' onto the centre line' : ''}.` : `Well ${wd.i + 1}: ${sizeOf(now)}.`;
+      if (wd.moved && !sameWell(now, wd.start[wd.i]!)) this.commitWells(this.wells, said);
+      else this.draw();
       return;
     }
     const d = this.drag;
@@ -959,6 +1050,7 @@ export class OutlineView {
     const wd = this.wellDrag;
     if (wd && e.pointerId === wd.pointer) {
       this.wellDrag = null;
+      this.snapped = false;
       this.wells = wd.start;
       this.draw();
       return;
@@ -983,7 +1075,8 @@ export class OutlineView {
     // while the pane is armed to name a shadow, presses are its line's
     if (!this.path || this.aiming) return;
     const at = this.toPart(e);
-    // as for a press, the picked well's grips come before the outline, and a well's body after it
+    // as for a press, the picked well's turn handle and grips come before the outline, and a well's body after it
+    if (this.onTurnHandle(at)) return;
     const well = this.wellAt(at);
     if (well && well.grip !== null) return;
     const hit = this.pick(at);
@@ -1076,15 +1169,19 @@ export class OutlineView {
     ctx.strokeStyle = 'rgba(29,29,31,.55)';
     ctx.stroke();
     ctx.setLineDash([]);
-    // the mirror axis, across the part, in symmetric editing
-    if (this.axis) {
-      const a = this.axis;
+    // the centre line, across the part: the mirror axis in symmetric editing, and what wells snap to while one is
+    // picked; solid while the well being dragged is held to it
+    const guide = this.axis || this.well !== null ? this.guide() : null;
+    let guideAt: [Vec2, Vec2] | null = null;
+    if (guide) {
+      const a = guide;
       const dir: Vec2 = [-Math.sin((a.deg * Math.PI) / 180), Math.cos((a.deg * Math.PI) / 180)];
       const o: Vec2 = [a.centre[0] + Math.cos((a.deg * Math.PI) / 180) * a.offset, a.centre[1] + Math.sin((a.deg * Math.PI) / 180) * a.offset];
       const reach = Math.hypot(x1 - x0, y1 - y0);
+      guideAt = [o, [o[0] + dir[0] * 10, o[1] + dir[1] * 10]];
       line([[o[0] - dir[0] * reach, o[1] - dir[1] * reach], [o[0] + dir[0] * reach, o[1] + dir[1] * reach]], false);
-      ctx.setLineDash([7 * dpr, 4 * dpr]);
-      ctx.lineWidth = 1.5 * dpr;
+      ctx.setLineDash(this.snapped ? [] : [7 * dpr, 4 * dpr]);
+      ctx.lineWidth = (this.snapped ? 2 : 1.5) * dpr;
       ctx.strokeStyle = cs.getPropertyValue('--trace-axis').trim() || '#34c759';
       ctx.stroke();
       ctx.setLineDash([]);
@@ -1156,8 +1253,23 @@ export class OutlineView {
       ctx.strokeStyle = cTool;
       ctx.stroke();
     });
-    // the picked well's grips, over everything else as they are picked before everything else
+    // the picked well's turn handle and grips, over everything else as they are picked before everything else
     const picked = this.well === null ? undefined : this.wells[this.well];
+    const turn = this.turnHandleShown();
+    if (picked && turn) {
+      line([turn.from, turn.at], false);
+      ctx.lineWidth = 1 * dpr;
+      ctx.strokeStyle = cWell;
+      ctx.stroke();
+      const [x, y] = this.toScreen(turn.at);
+      ctx.beginPath();
+      ctx.arc(x, y, TURN_R * dpr, 0, 2 * Math.PI);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.lineWidth = 1.5 * dpr;
+      ctx.strokeStyle = cWell;
+      ctx.stroke();
+    }
     for (const g of picked ? wellGrips(picked) : []) {
       const [x, y] = this.toScreen(g);
       const r0 = 3.5 * dpr;
@@ -1191,10 +1303,16 @@ export class OutlineView {
     // the points on screen (css px), for tests: written once the transform is known
     canvas.dataset.points = JSON.stringify(path.anchors.map((a) => this.toScreen(a.p).map((v) => +(v / dpr).toFixed(1))));
     canvas.dataset.origin = JSON.stringify([ox / dpr, oy / dpr]);
-    // and the wells' middles and grips, whether each goes through the base, and which well is picked
+    // and the wells' middles, grips and angles, whether each goes through the base, the picked rectangle's turn
+    // handle, and which well is picked
     const css = (q: Vec2) => this.toScreen(q).map((v) => +(v / dpr).toFixed(1));
-    canvas.dataset.wells = JSON.stringify(this.wells.map((w) => ({ at: css([w.x, w.y]), grips: wellGrips(w).map(css), through: !!w.through })));
+    canvas.dataset.wells = JSON.stringify(this.wells.map((w, k) => ({
+      at: css([w.x, w.y]), grips: wellGrips(w).map(css), through: !!w.through, rot: rotOf(w), turn: k === this.well && turn ? css(turn.at) : null,
+    })));
     canvas.dataset.well = this.well === null ? '' : String(this.well);
+    // the centre line while it is drawn (two of its points and its angle), and whether a dragged well is held to it
+    canvas.dataset.guide = guide && guideAt ? JSON.stringify({ at: guideAt.map(css), deg: guide.deg }) : '';
+    canvas.dataset.snapped = String(this.snapped);
     canvas.dataset.mirrored = String(!!this.axis);
     // the shadow trimmed off the trace, and whether the pane is armed to name one
     const shadow = this.shadow();

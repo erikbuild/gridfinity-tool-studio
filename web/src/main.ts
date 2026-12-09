@@ -271,6 +271,7 @@ const outlineView = new OutlineView($<HTMLCanvasElement>('outlineCanvas'), {
   addRect: $<HTMLButtonElement>('outlineAddRect'), pointTools: $('outlinePointTools'), wellTools: $('outlineWellTools'),
   wellSize: input('outlineWellSize'), wellSizeLabel: $('outlineWellSizeL'), wellBy: $('outlineWellBy'),
   wellSize2: input('outlineWellSize2'), wellDeeper: input('outlineWellDeeper'),
+  wellTurn: input('outlineWellTurn'), wellTurnField: $('outlineWellTurnField'),
   wellThrough: $<HTMLButtonElement>('outlineWellThrough'), wellRemove: $<HTMLButtonElement>('outlineWellRemove'), wellNote: $('outlineWellNote'), controls: $('outlineTop'),
   shadowTrim: $<HTMLButtonElement>('outlineShadowTrim'), shadowFields: $('outlineShadowFields'), shadowMm: input('outlineShadowMm'),
   shadowDeg: input('outlineShadowDeg'), shadowNote: $('outlineShadowNote'),

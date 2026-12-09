@@ -6,7 +6,7 @@ import { hausdorff, TOOLS } from '../test/fixtures';
 import { dist, dot, len, type BezierPath } from './bezier';
 import {
   constrainEnds, fitHalf, fullFromHalf, halfFromFull, isMirrored, mapAnchor, mirrorBend, mirrorDelete, mirrorInsert, mirrorMoveAnchor,
-  mirrorMoveHandle, mirrorPoint, mirrorRound, mirrorStraighten, mirrorToggle, type Axis,
+  mirrorMoveHandle, mirrorPoint, mirrorRound, mirrorStraighten, mirrorToggle, ontoAxis, type Axis,
 } from './mirror';
 import { checkRing, toRing } from './ring';
 
@@ -118,6 +118,27 @@ describe('mirrored outlines', () => {
     // pinch the middle to the axis twice
     const pinched: Ring = S.map(([x, y]) => [Math.abs(y) < 2 ? x * 0 + (x > 0 ? 0.0 : 0.0) : x, y]);
     expect(fitHalf({ deg: 0, offset: 0, centre: [0, 0] }, [...pinched, pinched[0]!], 0.3)).toBeNull();
+  });
+});
+
+describe('ontoAxis', () => {
+  it('is the point of the axis nearest the one given', () => {
+    // an upright axis 2 mm right of its centre: the line x = 12
+    expect(ontoAxis({ deg: 0, offset: 2, centre: [10, 0] }, [15, 7])).toEqual([12, 7]);
+    // a quarter turn lays it level: the line y = 5
+    const level = ontoAxis({ deg: 90, offset: 3, centre: [1, 2] }, [4, 9]);
+    expect(level[0]).toBeCloseTo(4, 9);
+    expect(level[1]).toBeCloseTo(5, 9);
+  });
+
+  it('is its own mirror image, and leaves a point of the axis where it is', () => {
+    const a: Axis = { deg: 10, offset: 2, centre: [1, 3] };
+    const on = ontoAxis(a, [20, -7]);
+    expect(onAxis(a, on)).toBe(true);
+    expect(dist(ontoAxis(a, on), on)).toBeLessThan(1e-9);
+    // straight across the axis from the point: halfway to its mirror image
+    const m = mirrorPoint(a, [20, -7]);
+    expect(dist(on, [(20 + m[0]) / 2, (-7 + m[1]) / 2])).toBeLessThan(1e-9);
   });
 });
 

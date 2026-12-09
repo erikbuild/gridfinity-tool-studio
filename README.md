@@ -97,6 +97,14 @@ one at the middle of the view. Drag it over the spot in the photo and drag one o
 type its size in the fields under the outline. **Deeper** is how far below the pocket's floor it is cut. A well
 belongs to its part: it turns and moves with it in the layout, is saved with it, and is undone with Cmd/Ctrl+Z.
 
+A rectangle can be turned: while it is picked, drag the round handle above it, or type its angle in the **°**
+field (0° is upright, and a positive angle turns it clockwise). While a well is picked the part's centre line is
+drawn as a dashed green line: the tool's mirror axis, or an upright line through its middle when the tool is not
+symmetric enough to have one. Turned to within a few degrees of that line, a rectangle lies exactly along it or
+square to it, and a well dragged close to the line lands with its middle on it. The line is drawn solid while the
+well is held there. Hold Alt or Option while dragging to turn or place it freely. A typed angle and the arrow
+keys never snap.
+
 Only the part of a well inside the pocket is cut (that part is tinted), so a well never changes the bin's size or
 its outside. The bin's floor limits a well as it limits a pocket: when the bin has no room for all of its depth,
 a note in the top row says how much fits, and raising **Height** or lowering **Depth** makes room. A well keeps its
@@ -125,7 +133,7 @@ the 3D preview and the STL, not in the Layout or Trace panes or the SVG and DXF 
 | Top fillet | Rounded lead‑in at the pocket opening |
 | Bottom round | Rounds the pocket floor into the walls |
 | Shadow trim | Takes the flash's shadow off one side of a part's traced outline: its length and direction, set by a drag across it (Outline pane) |
-| Wells | Deeper spots in a part's pocket floor, each a circle or a rectangle, for whatever sticks out of the tool's back; **Through** makes one a hole out of the bin's underside (Outline pane) |
+| Wells | Deeper spots in a part's pocket floor, each a circle or a rectangle, for whatever sticks out of the tool's back; a rectangle can be turned, and wells snap to the part's centre line; **Through** makes one a hole out of the bin's underside (Outline pane) |
 | Holes | Base holes per gridfinity cell corner: 6×2 mm magnets (6.5 × 2.4 mm), M3 screws (3 × 6 mm) or both |
 | Corners only | Puts the holes only at the bin's four outer corners |
 | Stacking lip | The rim that lets bins stack; off gives a flat top and 4.4 mm more pocket depth |

@@ -352,6 +352,7 @@ section.view.outline{background:var(--bg-canvas)}
 .outline-round,.outline-field{display:flex;align-items:center;gap:4px;font:var(--t-subhead);color:var(--label-2)}
 .outline-field + .outline-field{margin-left:6px}
 .outline-field:has(> input:disabled){opacity:.5}
+.outline-field[hidden]{display:none}
 .outline-tools{display:contents}
 .outline-tools[hidden]{display:none}
 .outline-round input,.outline-field input{width:52px;height:28px;border:0;border-radius:var(--r-control);background:var(--bg-field);color:var(--label);
