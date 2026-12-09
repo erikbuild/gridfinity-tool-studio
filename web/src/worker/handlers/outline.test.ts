@@ -612,6 +612,19 @@ describe('wells in the build', () => {
   });
 });
 
+/** A strip 10 mm wide and 80 mm long, as a tool of its own. */
+const STRIP: Ring = [[-5, -40], [5, -40], [5, 40], [-5, 40]];
+const stripPresets: PresetSource = {
+  ...diskPresets,
+  get: async (id) => {
+    if (id !== 'strip') return diskPresets.get(id);
+    return {
+      ...(await diskPresets.get('stripper')), id: 'strip', outline_mm: STRIP, symmetric_outline_mm: STRIP, symmetry_score: 1,
+      symmetry_axis: { deg: 0, offset: 0, centre: [0, 0] },
+    };
+  },
+};
+
 describe('a shadow trim', () => {
   // no finger slot, so the pocket is the tool grown by the clearance; no round-overs, to keep the builds quick
   const params = { ...DEFAULTS, tool: 'stripper', sym: false, slotOn: false, fillet: 0 };
@@ -620,18 +633,6 @@ describe('a shadow trim', () => {
   /** A shadow 3 mm long, falling along the part's x. */
   const shadow = { mm: 3, deg: 0 };
   const width = (P: Ring) => bounds(P).xmax - bounds(P).xmin;
-  /** A strip 10 mm wide and 80 mm long, as a tool of its own. */
-  const STRIP: Ring = [[-5, -40], [5, -40], [5, 40], [-5, 40]];
-  const stripPresets: PresetSource = {
-    ...diskPresets,
-    get: async (id) => {
-      if (id !== 'strip') return diskPresets.get(id);
-      return {
-        ...(await diskPresets.get('stripper')), id: 'strip', outline_mm: STRIP, symmetric_outline_mm: STRIP, symmetry_score: 1,
-        symmetry_axis: { deg: 0, offset: 0, centre: [0, 0] },
-      };
-    },
-  };
 
   it('takes the shadow off the trace and the pocket, on the side it falls to', async () => {
     const r0 = await outline(params, deps, laid());
@@ -708,5 +709,105 @@ describe('a shadow trim', () => {
     const less = Math.abs(signedArea(r0.parts[0]!.pocket)) - Math.abs(signedArea(r.parts[0]!.pocket));
     expect(less).toBeGreaterThan(300);
     expect(volume(cut) - volume(full)).toBeCloseTo(less * full.effectiveDepth, -1);
+  }, 60_000);
+});
+
+describe('a real length', () => {
+  // no finger slot, so the pocket is the tool grown by the clearance; no round-overs, to keep the builds quick
+  const params = { ...DEFAULTS, tool: 'stripper', sym: false, slotOn: false, fillet: 0 };
+  const laid = (over: Partial<Placement> = {}, p = params): Layout =>
+    ({ placements: [{ part: 'p1', x: 0, y: 0, rot: 0, ...settingsFromParams(p), ...over }] });
+  /** A ring's width and length: the sides of its box along x and y. */
+  const size = (P: Ring): [number, number] => [bounds(P).xmax - bounds(P).xmin, bounds(P).ymax - bounds(P).ymin];
+  const strip = { ...params, tool: 'strip' };
+
+  it('sizes the trace and the tool to the length, from the part\'s origin, and reports the length it was traced at', async () => {
+    const r0 = await outline(params, deps, laid());
+    const [w0, l0] = size(r0.parts[0]!.traced);
+    const real = Math.round(l0 * 90) / 100;
+    const k = real / l0;
+    const r = await outline(params, deps, laid({ realLength: real }));
+    for (const ring of ['traced', 'tool'] as const) {
+      const [w, l] = size(r.parts[0]![ring]);
+      expect(l).toBeCloseTo(real, 2);
+      expect(w).toBeCloseTo(w0 * k, 2);
+    }
+    r.parts[0]!.traced.forEach(([x, y], i) => {
+      expect(x).toBeCloseTo(r0.parts[0]!.traced[i]![0] * k, 9);
+      expect(y).toBeCloseTo(r0.parts[0]!.traced[i]![1] * k, 9);
+    });
+    expect(r.parts[0]!.tracedLength).toBeCloseTo(l0, 2);
+    expect(r0.parts[0]!.tracedLength).toBeCloseTo(l0, 2);
+    expect(r.parts[0]!.measure.toolSize[1]).toBeCloseTo(real, 1);
+    expect(r.layout.placements[0]!.realLength).toBe(real);
+  });
+
+  it('adds the clearance to the sized tool as it is', async () => {
+    for (const over of [{}, { realLength: 150 }]) {
+      const { tool, pocket } = (await outline(params, deps, laid(over))).parts[0]!;
+      expect(size(pocket)[0] - size(tool)[0]).toBeCloseTo(2 * params.clearance, 1);
+      expect(size(pocket)[1] - size(tool)[1]).toBeCloseTo(2 * params.clearance, 1);
+    }
+  });
+
+  it('keeps the tool where it lay on the sheet', async () => {
+    const r0 = await outline(params, deps, laid());
+    const r = await outline(params, deps, laid({ realLength: 150 }));
+    expect(hausdorff(r.parts[0]!.sheetTool, r0.parts[0]!.sheetTool)).toBeLessThan(0.02);
+  });
+
+  it('sizes the symmetric outline with its axis', async () => {
+    const sym = { ...params, tool: 'needlenose', sym: true };
+    const r0 = await outline(sym, deps, laid({}, sym));
+    const real = Math.round(r0.parts[0]!.tracedLength * 90) / 100;
+    const k = real / r0.parts[0]!.tracedLength;
+    const r = await outline(sym, deps, laid({ realLength: real }, sym));
+    const { traced, mirror } = r.parts[0]!;
+    expect(size(traced)[1]).toBeCloseTo(size(r0.parts[0]!.traced)[1] * k, 2);
+    expect(mirror.deg).toBe(r0.parts[0]!.mirror.deg);
+    expect(mirror.offset).toBeCloseTo(r0.parts[0]!.mirror.offset * k, 3);
+    expect(mirror.centre[0]).toBeCloseTo(r0.parts[0]!.mirror.centre[0] * k, 3);
+    expect(mirror.centre[1]).toBeCloseTo(r0.parts[0]!.mirror.centre[1] * k, 3);
+    expect(mirrorScore(deps.manifold, traced, mirror.centre, mirror.deg, mirror.offset)).toBeGreaterThan(0.99);
+    expect(r.parts[0]!.symmetryScore).toBe(r0.parts[0]!.symmetryScore);
+  });
+
+  it('is the length of the trace without its shadow', async () => {
+    const sd = { ...deps, presets: stripPresets };
+    // 4 mm of shadow off one end leaves 76 mm, which is sized to 38
+    const r = await outline(strip, sd, laid({ shadow: { mm: 4, deg: 90 }, realLength: 38 }));
+    expect(r.parts[0]!.tracedLength).toBe(76);
+    const b = bounds(r.parts[0]!.traced);
+    expect([b.xmin, b.xmax, b.ymin, b.ymax].map((v) => Math.round(v * 1000) / 1000)).toEqual([-2.5, 2.5, -20, 18]);
+  });
+
+  it('sizes a part no further than half or one and a half times its trace', async () => {
+    const sd = { ...deps, presets: stripPresets };
+    expect(size((await outline(strip, sd, laid({ realLength: 20 }))).parts[0]!.traced)).toEqual([5, 40]);
+    expect(size((await outline(strip, sd, laid({ realLength: 200 }))).parts[0]!.traced)).toEqual([15, 120]);
+  });
+
+  it('cuts an edited outline and the wells as the layout has them', async () => {
+    const r0 = await outline(params, deps, laid());
+    const path = refit(r0.parts[0]!.traced, 0.3);
+    const r = await outline(params, deps, laid({ realLength: 150, path }));
+    expect(r.parts[0]!.edited).toBe(true);
+    expect(hausdorff(r.parts[0]!.tool, toRing(path))).toBeLessThan(0.05);
+    expect(size(r.parts[0]!.traced)[1]).toBeCloseTo(150, 2);
+    const wells: Well[] = [{ kind: 'circle', x: 0, y: 10, d: 6, deeper: 2 }];
+    const kit = placeKit(deps.manifold, await diskPresets.get('stripper'), params, laid({ realLength: 150, wells }));
+    expect(kit.layout.placements[0]!.wells).toEqual(wells);
+  });
+
+  it('builds the bin with the sized pocket', async () => {
+    const r0 = await outline(params, deps, laid());
+    const r = await outline(params, deps, laid({ realLength: 150 }));
+    // the same bin for both, so only the pocket differs
+    const cells: [number, number] = [r0.nx, r0.ny];
+    const full = await build(params, deps, { ...laid(), cells });
+    const sized = await build(params, deps, { ...laid({ realLength: 150 }), cells });
+    const less = Math.abs(signedArea(r0.parts[0]!.pocket)) - Math.abs(signedArea(r.parts[0]!.pocket));
+    expect(less).toBeGreaterThan(300);
+    expect(volume(sized) - volume(full)).toBeCloseTo(less * full.effectiveDepth, -1);
   }, 60_000);
 });

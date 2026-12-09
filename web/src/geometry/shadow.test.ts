@@ -76,6 +76,11 @@ describe('shadowAlong', () => {
   it('caps a long drag at 20 mm', () => {
     expect(shadowAlong([0, 0], [0, -50])).toEqual({ mm: 20, deg: 270 });
   });
+
+  it('gives the length in the photo\'s millimetres for a drag across a part shown at another size', () => {
+    expect(shadowAlong([5, 5], [7.7, 5], 0.9)).toEqual({ mm: 3, deg: 0 });
+    expect(shadowAlong([5, 5], [5, 8.3], 1.1)).toEqual({ mm: 3, deg: 90 });
+  });
 });
 
 describe('withoutShadow', () => {

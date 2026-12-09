@@ -172,6 +172,16 @@ export function sizedWell(w: Well, a: number, b?: number): Well {
   return w.kind === 'circle' ? { ...w, d: next(a, w.d) } : { ...w, w: next(a, w.w), h: next(b, w.h) };
 }
 
+/** `w` as it is on its part at `k` times the size: its centre, from the part's origin, and its sizes (within their
+ * limits) scaled, its depth and angle kept. A `k` that is not a scale leaves `w` as it was. */
+export function scaledWell(w: Well, k: number): Well {
+  if (!isNum(k) || k <= 0 || k === 1) {
+    return w;
+  }
+  const at = { x: r3(clamp(w.x * k, -REACH, REACH)), y: r3(clamp(w.y * k, -REACH, REACH)) };
+  return w.kind === 'circle' ? { ...w, ...at, d: r2(size(w.d * k)) } : { ...w, ...at, w: r2(size(w.w * k)), h: r2(size(w.h * k)) };
+}
+
 /** `w` cut `deeper` mm below the pocket's floor; left as it was when that is not a number. */
 export function deepenedWell(w: Well, deeper: number): Well {
   return isNum(deeper) ? { ...w, deeper: r2(depth(deeper)) } : w;

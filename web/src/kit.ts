@@ -7,6 +7,7 @@ import { rotate, type Ring, type Vec2 } from './geometry/pocket';
 import { cleanShadow, type Shadow } from './geometry/shadow';
 import { cleanWells, type Well } from './geometry/well';
 import type { BezierPath } from './path/bezier';
+import { cleanRealLength } from './real-length';
 import type { Affine } from './vision/outline';
 
 /** A part's symmetric outline and its mirror axis (through `centre`, `axisDeg` from the y axis, shifted
@@ -60,8 +61,10 @@ export interface Placement extends PartSettings {
   pathSym?: boolean;
   /** Deeper spots in the part's pocket floor (part frame, mm); they turn and move with the part. */
   wells?: Well[];
-  /** The shadow the part cast in its photo (part frame); it is trimmed off the traced outline. */
+  /** The shadow the part cast in its photo, in the photo's mm; it is trimmed off the traced outline. */
   shadow?: Shadow;
+  /** The part's length as measured on the tool itself (mm); the trace, without its shadow, is scaled to it. */
+  realLength?: number;
 }
 
 export interface Layout {
@@ -128,11 +131,12 @@ export function axisAngle(part: Pick<Part, 'symmetry'>): number {
 const finite = (v: unknown, fallback: number) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
 
 /** A placement with its settings clamped like the inspector's (see clampParams), a finite position, its
- * angle folded into (-180, 180], only its sound wells and its shadow within its limits. */
+ * angle folded into (-180, 180], only its sound wells, its shadow within its limits and a sound real length. */
 export function clampPlacement(pl: Placement, params: Params): Placement {
   const c = clampParams({ ...params, ...pl, rot: 0, slotSpan: pl.slotSpan ?? 1 });
   const wells = cleanWells(pl.wells);
   const shadow = cleanShadow(pl.shadow);
+  const realLength = cleanRealLength(pl.realLength);
   return {
     part: String(pl.part),
     x: clamp(finite(pl.x, 0), -1000, 1000),
@@ -144,6 +148,7 @@ export function clampPlacement(pl: Placement, params: Params): Placement {
     ...(cleanPath(pl.path) ? { path: cleanPath(pl.path)!, ...(pl.pathSym ? { pathSym: true } : {}) } : {}),
     ...(wells.length ? { wells } : {}),
     ...(shadow ? { shadow } : {}),
+    ...(realLength === null ? {} : { realLength }),
   };
 }
 

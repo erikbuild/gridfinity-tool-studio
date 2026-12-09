@@ -9,14 +9,17 @@ import { wellInPocket } from '../../geometry/well';
 import { placeRing, resolveLayout, type Layout, type Part, type Placement } from '../../kit';
 import { clamp, MAX_CELLS, type Params } from '../../params';
 import { checkRing, toRing } from '../../path/ring';
+import { lengthScale, sizedPart, tracedLength } from '../../real-length';
 import { symmetrize } from '../../vision/symmetry';
 import { partsOf, type PresetData } from '../presets';
 import { PipelineError } from '../protocol';
 
 export interface PlacedPart {
-  /** The part, as traced without its placement's shadow. */
+  /** The part, as traced without its placement's shadow, at its placement's real length. */
   part: Part;
   placement: Placement;
+  /** The length the part was traced at, without its shadow (mm). */
+  tracedLength: number;
   /** With a shadow on the placement: whether it was trimmed off the part (not when that would leave nothing). */
   trimmed?: boolean;
   /** The outline as traced (or its symmetric version), part frame. */
@@ -64,7 +67,9 @@ export function placeKit(m: ManifoldToplevel, preset: PresetData, p: Params, req
   const all = layout.placements.map((pl): PlacedPart => {
     const whole = byId.get(pl.part)!;
     const cut = pl.shadow ? unshadowed(m, whole, pl.shadow) : null;
-    const part = cut ?? whole;
+    const asTraced = cut ?? whole;
+    const length = tracedLength(asTraced.outline);
+    const part = sizedPart(asTraced, lengthScale(length, pl.realLength));
     const traced = pl.sym ? part.symmetry.outline : part.outline;
     // an edited outline that wouldn't make a sound pocket (the editor doesn't let one through) is ignored, and so
     // is one edited as a mirrored pair while Symmetric is off (it comes back when Symmetric is turned on again)
@@ -72,7 +77,7 @@ export function placeKit(m: ManifoldToplevel, preset: PresetData, p: Params, req
     const edited = !!ring && checkRing(ring).ok;
     const { tool, pocket } = makePocket(m, edited ? ring! : traced, pl);
     return {
-      part, placement: pl, ...(pl.shadow ? { trimmed: !!cut } : {}), traced, edited, tool, pocket,
+      part, placement: pl, tracedLength: length, ...(pl.shadow ? { trimmed: !!cut } : {}), traced, edited, tool, pocket,
       placedTool: placeRing(tool, pl), placedPocket: placeRing(pocket, pl),
     };
   });

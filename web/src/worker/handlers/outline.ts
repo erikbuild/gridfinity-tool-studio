@@ -69,7 +69,7 @@ export function grownRing(m: ManifoldToplevel, pocket: Ring, fillet: number): Ri
   }
 }
 
-function partTrace(m: ManifoldToplevel, fillet: number, { part, placement, tool, pocket, traced, edited, trimmed }: PlacedPart): PartTrace {
+function partTrace(m: ManifoldToplevel, fillet: number, { part, placement, tracedLength, tool, pocket, traced, edited, trimmed }: PlacedPart): PartTrace {
   const { symmetry: sy, up2sheet } = part;
   const P0 = traced;
   return {
@@ -77,6 +77,7 @@ function partTrace(m: ManifoldToplevel, fillet: number, { part, placement, tool,
     tool,
     pocket,
     traced,
+    tracedLength: round(tracedLength, 2),
     edited,
     ...(trimmed === undefined ? {} : { trimmed }),
     sheetTool: affine(tool, up2sheet),

@@ -4,7 +4,7 @@ import { hausdorff, presetFixture, TOOLS } from '../test/fixtures';
 import { resample } from '../vision/smooth';
 import { straighten } from '../vision/straighten';
 import {
-  dist, evaluate, flatten, flattenCubic, insertAnchor, isStraight, makeSmooth, nearest, segment, split,
+  dist, evaluate, flatten, flattenCubic, insertAnchor, isStraight, makeSmooth, nearest, scaledPath, segment, split,
   straightenSegment, type BezierPath, type Cubic,
 } from './bezier';
 import { fitCubics, fitOutline } from './fit';
@@ -172,6 +172,36 @@ describe('fitting outlines and back', () => {
     const traced = presetFixture(tool).outline_mm;
     roundTrip(traced, 60);
     roundTrip(straighten(traced), 60);
+  });
+});
+
+describe('scaledPath', () => {
+  it('scales every anchor and its handles from the origin, and keeps each anchor\'s kind', () => {
+    const path: BezierPath = {
+      anchors: [
+        { p: [-20, -100], hin: [0, 0], hout: [0, 0], kind: 'corner' },
+        { p: [20, -100], hin: [0, 0], hout: [4, 10], kind: 'corner' },
+        { p: [0, 100], hin: [10, 0], hout: [-10, 0], kind: 'smooth' },
+      ],
+    };
+    expect(scaledPath(path, 0.5)).toEqual({
+      anchors: [
+        { p: [-10, -50], hin: [0, 0], hout: [0, 0], kind: 'corner' },
+        { p: [10, -50], hin: [0, 0], hout: [2, 5], kind: 'corner' },
+        { p: [0, 50], hin: [5, 0], hout: [-5, 0], kind: 'smooth' },
+      ],
+    });
+  });
+
+  it('gives the same outline at the other size', () => {
+    const path = fitOutline(circle(20));
+    const sized = scaledPath(path, 1.2);
+    path.anchors.forEach((_, i) => {
+      for (const t of [0.25, 0.5, 0.75]) {
+        const [x, y] = evaluate(segment(path, i), t);
+        expect(dist(evaluate(segment(sized, i), t), [x * 1.2, y * 1.2])).toBeLessThan(1e-9);
+      }
+    });
   });
 });
 

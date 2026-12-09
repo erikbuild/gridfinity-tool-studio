@@ -25,6 +25,9 @@ export interface PartTrace {
   /** The outline as traced (or its symmetric version), part frame, and whether `tool` is the user's edit of it. */
   traced: Ring;
   edited: boolean;
+  /** The length the part was traced at, without its shadow (mm, to 0.01): what a real length on its placement
+   * is compared with to size the part. */
+  tracedLength: number;
   /** With a shadow on the part's placement: whether it was trimmed off the trace (not when that would leave
    * nothing of it). */
   trimmed?: boolean;

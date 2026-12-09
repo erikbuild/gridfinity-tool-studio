@@ -29,6 +29,11 @@ export const len = (a: Vec2) => Math.hypot(a[0], a[1]);
 export const dist = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const lerp = (a: Vec2, b: Vec2, t: number): Vec2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
+/** `path` at `k` times the size, from the origin. */
+export function scaledPath(path: BezierPath, k: number): BezierPath {
+  return { anchors: path.anchors.map((a) => ({ ...a, p: scale(a.p, k), hin: scale(a.hin, k), hout: scale(a.hout, k) })) };
+}
+
 /** Control points of segment `i` (anchor i to anchor i+1, wrapping). */
 export function segment(path: BezierPath, i: number): Cubic {
   const n = path.anchors.length;

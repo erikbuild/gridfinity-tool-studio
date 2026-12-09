@@ -33,7 +33,7 @@ const tool = (over: Partial<UploadResult> = {}): UploadResult => ({
 const own = { sym: true, clearance: 1.5, slotOn: false, slotR: 10, slotOver: 6, slotFrac: 0.4, depth: 12 };
 const layout: Layout = {
   placements: [
-    { part: 'p1', x: -20, y: 3, rot: 90, ...own, wells: [{ kind: 'rect', x: 1, y: 2, w: 12, h: 40, rot: 3.2, deeper: 2, through: true }] },
+    { part: 'p1', x: -20, y: 3, rot: 90, ...own, realLength: 194.5, wells: [{ kind: 'rect', x: 1, y: 2, w: 12, h: 40, rot: 3.2, deeper: 2, through: true }] },
     { part: 'p2', x: 25, y: -4, rot: 0, ...own, hidden: true },
   ],
   cells: [3, 4],

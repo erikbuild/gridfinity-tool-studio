@@ -33,10 +33,11 @@ export function cleanShadow(v: unknown): Shadow | null {
 }
 
 /** The shadow that runs from `from` to `to` (part mm), as a drag across it names it; null when they are too
- * close together to be one. */
-export function shadowAlong(from: Vec2, to: Vec2): Shadow | null {
+ * close together to be one. The part is shown at `scale` times the size it has in its photo, and the shadow's
+ * length is the photo's. */
+export function shadowAlong(from: Vec2, to: Vec2, scale = 1): Shadow | null {
   const dx = to[0] - from[0], dy = to[1] - from[1];
-  return cleanShadow({ mm: Math.hypot(dx, dy), deg: (Math.atan2(dy, dx) * 180) / Math.PI });
+  return cleanShadow({ mm: Math.hypot(dx, dy) / scale, deg: (Math.atan2(dy, dx) * 180) / Math.PI });
 }
 
 /** A part's outline without the shadow traced with it, in the outline's own winding: every point from which

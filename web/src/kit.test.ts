@@ -107,6 +107,21 @@ describe('placement helpers', () => {
   });
 });
 
+describe('clampPlacement real length', () => {
+  const placed = initialLayout([part('p1', 0, 0, 0)], DEFAULTS).placements[0]!;
+
+  it('keeps a part\'s real length, to a hundredth of a millimetre', () => {
+    expect(clampPlacement({ ...placed, realLength: 194.456 }, DEFAULTS).realLength).toBe(194.46);
+  });
+
+  it('leaves it out of a placement that has none, or one that is not a length', () => {
+    expect('realLength' in clampPlacement(placed, DEFAULTS)).toBe(false);
+    for (const v of [0, -3, Number.NaN, '194']) {
+      expect('realLength' in clampPlacement({ ...placed, realLength: v } as unknown as typeof placed, DEFAULTS)).toBe(false);
+    }
+  });
+});
+
 describe('clampPlacement wells', () => {
   const placed = initialLayout([part('p1', 0, 0, 0)], DEFAULTS).placements[0]!;
 

@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { initManifold } from './manifold';
 import { signedArea, type Box2, type Ring } from './pocket';
 import {
-  cleanWell, cleanWells, deepenedWell, hitWell, inWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, throughWell,
+  cleanWell, cleanWells, deepenedWell, hitWell, inWell, MAX_WELLS, moveWell, newWell, resizeWell, scaledWell, sizedWell, throughWell,
   turnedWell, wellGrips, wellInPocket, wellRing, wellRoom, wellTurnHandle, type CircleWell, type RectWell, type Well,
 } from './well';
 
@@ -218,6 +218,26 @@ describe('resizeWell on a turned rectangle', () => {
     const was = rect({ x: 4, y: -2, rot: 33 });
     const w = resizeWell(was, 1, [20, 11]);
     expect(Math.hypot(wellGrips(w)[3]![0] - wellGrips(was)[3]![0], wellGrips(w)[3]![1] - wellGrips(was)[3]![1])).toBeLessThan(0.01);
+  });
+});
+
+describe('scaledWell', () => {
+  it('scales a well\'s place and size from its part\'s origin, and keeps its depth, angle and through', () => {
+    expect(scaledWell(circle({ x: 10, y: -40, d: 8, deeper: 3 }), 0.9)).toEqual(circle({ x: 9, y: -36, d: 7.2, deeper: 3 }));
+    expect(scaledWell(rect({ x: -5, y: 20, w: 12, h: 6, rot: 30, through: true }), 1.1))
+      .toEqual(rect({ x: -5.5, y: 22, w: 13.2, h: 6.6, rot: 30, through: true }));
+  });
+
+  it('keeps the sizes within their limits', () => {
+    expect(scaledWell(circle({ d: 3 }), 0.5)).toEqual(circle({ d: 2 }));
+    expect(scaledWell(rect({ w: 150, h: 6 }), 1.5)).toEqual(rect({ w: 200, h: 9 }));
+  });
+
+  it('leaves a well as it is at a scale of 1, or one that is not a scale', () => {
+    const w = rect({ x: 3, y: 4, rot: 30 });
+    expect(scaledWell(w, 1)).toBe(w);
+    expect(scaledWell(w, 0)).toBe(w);
+    expect(scaledWell(w, Number.NaN)).toBe(w);
   });
 });
 
