@@ -162,6 +162,12 @@
     </ol>
     <div class="footer" id="upMsg" role="status">Photos without the calibration sheet are rejected.</div>
 
+    <h2 class="section">Real size</h2>
+    <div class="card" id="realSize">
+      <div class="row" title="The length the tool itself measures; its trace is sized to it"><label for="realLength">Real length</label><span class="cells num"><button class="btn mini" id="realLengthClear" title="Go back to the length the part was traced at" hidden>As traced</button><input type="number" id="realLength" min="1" max="2000" step="0.1" inputmode="decimal" aria-describedby="realLengthNote" disabled><span class="unit">mm</span></span></div>
+    </div>
+    <div class="footer num" id="realLengthNote" role="status"></div>
+
     <h2 class="section" id="hiddenHead" hidden>Hidden parts</h2>
     <div class="card" id="hiddenParts" hidden></div>
 

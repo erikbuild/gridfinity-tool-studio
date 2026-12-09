@@ -30,6 +30,7 @@ import {
   fitHalf, fullFromHalf, halfFromFull, mapAnchor, mirrorBend, mirrorDelete, mirrorInsert, mirrorMoveAnchor, mirrorMoveHandle,
   mirrorRound, mirrorStraighten, mirrorToggle, ontoAxis, type Axis,
 } from './path/mirror';
+import { lengthScale } from './real-length';
 import type { PartTrace } from './worker/protocol';
 import { clampZoom, MAX_ZOOM, panned, steppedZoom, wheelFactor, zoomAbout, type Zoom } from './zoom';
 
@@ -606,6 +607,12 @@ export class OutlineView {
     return cleanShadow(this.kit?.placement.shadow);
   }
 
+  /** How many times the size it has in its photo the shown part is: a shadow's length is the photo's. */
+  private photoScale(): number {
+    const kit = this.kit;
+    return kit ? lengthScale(kit.part.tracedLength, kit.placement.realLength) : 1;
+  }
+
   /** The shadow's controls: which are in use, its length and direction (no length without one), whether the pane
    * is armed to name it, and the note for a trim that would leave nothing of the trace. The fields are out of the
    * way while there is no trim and none is being named; one that goes while it has the focus hands the focus to
@@ -932,7 +939,7 @@ export class OutlineView {
     if (sd && e.pointerId === sd.pointer) {
       sd.to = this.toPart(e);
       // the fields give the line's length and direction while it is held, and so does the status
-      const s = shadowAlong(sd.from, sd.to);
+      const s = shadowAlong(sd.from, sd.to, this.photoScale());
       showIn(this.ui.shadowMm, s?.mm ?? 0, true);
       showIn(this.ui.shadowDeg, s?.deg ?? 0, true);
       this.say(s ? `Shadow: ${trim(s.mm)} mm at ${s.deg}°.` : '');
@@ -991,7 +998,7 @@ export class OutlineView {
     const sd = this.shadowDrag;
     if (sd && e.pointerId === sd.pointer) {
       this.dropShadowDrag();
-      const s = shadowAlong(sd.from, this.toPart(e));
+      const s = shadowAlong(sd.from, this.toPart(e), this.photoScale());
       if (!s) {
         // a press that never moved, or barely: the pane stays armed for another go
         this.say('That is too short to be a shadow. Drag from the tool\'s edge to the edge of its shadow.');

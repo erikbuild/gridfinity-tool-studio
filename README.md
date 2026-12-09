@@ -30,7 +30,9 @@ requesting an empty file from the site. Details: [web/privacy.html](web/privacy.
 - Print the sheet at **100 % / Actual Size** (no "fit to page"). Check the 100 mm bar with a ruler.
 - Lay the tool flat. **It's fine if it's bigger than the grid** or hangs off the paper, as long as it doesn't
   cover a corner marker and is fully in the photo.
-- Hold the camera **level**, straight above the sheet, with the **flash on**.
+- Hold the camera **level**, straight above the sheet, with the **flash on**. A thick tool traces too big, and
+  less so from further up with the camera zoomed in on the sheet (see
+  [Giving a part its real length](#giving-a-part-its-real-length)).
 - **iPhone:** Settings › Camera › **Grid** on, then line up the two crosshairs in the Camera app before shooting.
 - Keep all **4 corner markers** visible. Photos without the whole sheet are rejected.
 
@@ -71,6 +73,31 @@ used for the pocket and the exports, saved with the layout, and undone with Cmd/
 back to the traced one. With **Symmetric tool** on, the outline is edited as a mirrored pair about the part's
 axis (drawn dashed): edit either side and the other follows, and the two points on the axis slide along it. An
 outline edited with Symmetric off no longer takes Symmetric until it is reset.
+
+## Giving a part its real length
+
+The sheet tells the app the scale of the paper, not of what stands above it. A thick tool's raised edges are
+nearer the lens than the paper is, so they land further out in the photo and the tool traces too big: a thick
+crimper that measures 194.5 mm came out at 208.3 mm in a photo taken from close up. Shooting from higher lessens
+this and does not remove it.
+
+So measure the tool and type its length into **Real length**, under **Real size** in the inspector. The field
+starts with the length the part was traced at; the note under it then gives both, as in "Traced at 208.3 mm,
+sized to 194.5 mm (93.4%)". The whole part is scaled by that one ratio, about its own middle: the trace, its
+symmetric version, and any wells and outline edits already made on it. Clearance, the finger slot and depths stay
+the millimetres they are. **As traced**, or an empty field, takes the real length off again.
+
+- The length is the longer side of the box around the trace, with any trimmed shadow left out, so measure the
+  tool end to end the same way.
+- It belongs to one part: in a kit, pick the part first.
+- A length under half or over one and a half times the traced one is refused.
+- An uploaded tool's part that has no real length yet has its card ringed, as a reminder. Typing the traced
+  length as it stands confirms it.
+- One ratio fits a tool whose edges are all about as high. Where they are not (a thin head on thick grips), the
+  ratio that is right for the length is slightly off elsewhere; the clearance usually covers it.
+
+The real length is saved with the layout and in a tool file, and applies to every pane, the 3D preview and every
+export.
 
 ## Trimming a flash shadow
 
@@ -125,7 +152,7 @@ the 3D preview and the STL, not in the Layout or Trace panes or the SVG and DXF 
 An uploaded tool lives in this browser's storage, which keeps the newest 20 and is emptied when the site's data
 is cleared. To keep one for good, or to come back to it later, select it and choose **Save…** in the Tool card.
 That downloads one file, `<tool name>.gridfinity-tool.json`, holding the straightened sheet image, each part's
-trace, the layout (positions, pocket settings, edited outlines, wells and shadow trims) and the bin's own settings
+trace, the layout (positions, pocket settings, real lengths, edited outlines, wells and shadow trims) and the bin's own settings
 (height, round-overs, base holes, lip and half grid).
 
 **Open…** reads such a file and adds its tool to the list as it was saved, without tracing it again and without
@@ -146,6 +173,7 @@ app keeps, not your original photo.
 | Depth | How deep the tool pocket is |
 | Top fillet | Rounded lead‑in at the pocket opening |
 | Bottom round | Rounds the pocket floor into the walls |
+| Real length | The length the tool itself measures; the part's trace is scaled to it, since a photo makes a thick tool look bigger than it is |
 | Shadow trim | Takes the flash's shadow off one side of a part's traced outline: its length and direction, set by a drag across it (Outline pane) |
 | Wells | Deeper spots in a part's pocket floor, each a circle or a rectangle, for whatever sticks out of the tool's back; a rectangle can be turned, and wells snap to the part's centre line; **Through** makes one a hole out of the bin's underside (Outline pane) |
 | Holes | Base holes per gridfinity cell corner: 6×2 mm magnets (6.5 × 2.4 mm), M3 screws (3 × 6 mm) or both |

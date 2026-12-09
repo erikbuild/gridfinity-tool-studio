@@ -2433,6 +2433,187 @@ test('a kit part keeps its shadow trim through a reload, and is told when a trim
   expect(errors).toEqual([]);
 });
 
+// ---- real size: a part's length as measured on the tool itself, which its trace is sized to
+/** The real length of placement `i` in the layout last sent with an outline request. */
+const sentRealLength = async (page: Page, i = 0) =>
+  ((await lastLayout(page))?.placements[i] as (SentPlacement & { realLength?: number }) | undefined)?.realLength;
+/** The tool's width and length (mm), as the inspector lists them under the pocket's. */
+const toolSize = async (page: Page) => (await page.locator('#pocketDims').textContent())!.match(/[\d.]+/g)!.slice(2, 4).map(Number) as [number, number];
+
+test('a part is sized to its real length, with its wells and its edited outline, and undo takes it back', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  const field = page.locator('#realLength');
+  const note = page.locator('#realLengthNote');
+  const clear = page.locator('#realLengthClear');
+  const save = async () => {
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), page.locator('#exp').click()]);
+    const stl = readFileSync((await download.path())!);
+    checkStl(stl);
+    return stlSolid(stl);
+  };
+  // the field starts with the length the part was traced at; a built-in tool does not ask for its real length
+  await expect(field).toBeEnabled();
+  const traced = Number(await field.inputValue());
+  const [tw0, tl0] = await toolSize(page);
+  expect(Math.abs(traced - tl0)).toBeLessThan(1.5);
+  await expect(note).toHaveText(`Traced at ${traced} mm long. A photo makes a thick tool look bigger than it is: measure the tool and type its real length.`);
+  await expect(note).not.toHaveClass(/warn/);
+  await expect(clear).toBeHidden();
+  await expect(page.locator('#realSize')).not.toHaveClass(/ask/);
+  expect((await sentRealLength(page)) ?? null).toBeNull();
+  const pdim = await page.locator('#pdim').textContent();
+  const asTraced = await save();
+  await page.locator('#realSize').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath('real-size-unset.png') });
+
+  // a well moved off the part's middle and a point taken off the outline: both drawn on the part as it was traced
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  const made = (await sentWells(page))![0]!;
+  const s = await scaleOf(page);
+  const [, ph] = await pocketSize(page);
+  const [on] = await wellsOnScreen(page);
+  await drag(page, on!.at, { x: on!.at.x, y: on!.at.y - 0.1 * ph * s });
+  await expect.poll(async () => made.y - (await sentWells(page))![0]!.y).toBeGreaterThan(5);
+  const well = (await sentWells(page))![0]!;
+  const pts = await outlinePoints(page);
+  await page.mouse.click(pts[2]!.x, pts[2]!.y);
+  await page.keyboard.press('d');
+  await expect.poll(async () => (await sentPath(page))?.anchors.length ?? 0).toBeGreaterThan(2);
+  const path = (await sentPath(page))!;
+  const [tw1, tl1] = await toolSize(page);
+
+  // four fifths of the traced length: the trace, the well and the outline all shrink by that
+  const real = Math.round(traced * 8) / 10;
+  const k = real / traced;
+  await fillField(page, 'realLength', String(real));
+  await expect.poll(async () => (await sentRealLength(page)) ?? null).toBe(real);
+  const sizedWell = (await sentWells(page))![0]!;
+  expect(sizedWell.x).toBeCloseTo(well.x * k, 1);
+  expect(sizedWell.y).toBeCloseTo(well.y * k, 1);
+  expect(sizedWell.d).toBeCloseTo(well.d! * k, 1);
+  expect(sizedWell.deeper).toBe(well.deeper);
+  const sizedPath = (await sentPath(page))!;
+  expect(sizedPath.anchors).toHaveLength(path.anchors.length);
+  sizedPath.anchors.forEach((a, i) => {
+    expect(a.p[0]).toBeCloseTo(path.anchors[i]!.p[0] * k, 0);
+    expect(a.p[1]).toBeCloseTo(path.anchors[i]!.p[1] * k, 0);
+  });
+  await expect(field).toHaveValue(String(real));
+  await expect(clear).toBeVisible();
+  await expect(note).toHaveText(new RegExp(`^Traced at ${traced} mm, sized to ${real} mm \\(80(\\.\\d)?%\\)\\.$`));
+  await expect.poll(async () => Math.abs((await toolSize(page))[1] - tl1 * k)).toBeLessThan(0.3);
+  expect(Math.abs((await toolSize(page))[0] - tw1 * k)).toBeLessThan(0.3);
+  expect(tl1 * k).toBeLessThan(tl0 - 20);
+  expect(tw1 * k).toBeLessThan(tw0 - 5);
+  await expect(page.locator('#pdim')).not.toHaveText(pdim!);
+  // and so does the bin that is exported
+  const sized = await save();
+  for (const c of [0, 1]) expect(sized.max[c]! - sized.min[c]!).toBeLessThanOrEqual(asTraced.max[c]! - asTraced.min[c]! + 0.001);
+  expect(Math.abs(sized.volume - asTraced.volume)).toBeGreaterThan(1000);
+  await page.locator('#realSize').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath('real-size-set.png') });
+
+  // undo takes the length, the well and the outline back in one step
+  await undo(page);
+  await expect.poll(async () => (await sentRealLength(page)) ?? null).toBeNull();
+  expect((await sentWells(page))![0]).toEqual(well);
+  expect((await sentPath(page))!).toEqual(path);
+  await expect(field).toHaveValue(String(traced));
+  await expect(clear).toBeHidden();
+
+  // a length the trace cannot be sized to is refused: the field goes back and the note gives the range
+  await fillField(page, 'realLength', String(Math.round(traced * 2)));
+  await expect(note).toHaveText(/^A real length for this trace is between [\d.]+ and [\d.]+ mm\.$/);
+  await expect(note).toHaveClass(/warn/);
+  await expect(field).toHaveValue(String(traced));
+  expect((await sentRealLength(page)) ?? null).toBeNull();
+
+  // set again, As traced puts the part and what was drawn on it back
+  await fillField(page, 'realLength', String(real));
+  await expect.poll(async () => (await sentRealLength(page)) ?? null).toBe(real);
+  await expect(note).not.toHaveClass(/warn/);
+  await clear.click();
+  await expect.poll(async () => (await sentRealLength(page)) ?? null).toBeNull();
+  const back = (await sentWells(page))![0]!;
+  expect(back.x).toBeCloseTo(well.x, 2);
+  expect(back.y).toBeCloseTo(well.y, 2);
+  expect(back.d).toBeCloseTo(well.d!, 2);
+  await expect(field).toHaveValue(String(traced));
+  await expect(clear).toBeHidden();
+
+  // an empty field is no real length either
+  await fillField(page, 'realLength', String(real));
+  await expect.poll(async () => (await sentRealLength(page)) ?? null).toBe(real);
+  await fillField(page, 'realLength', '');
+  await expect.poll(async () => (await sentRealLength(page)) ?? null).toBeNull();
+  await expect(field).toHaveValue(String(traced));
+
+  // a shadow named by a drag is kept in the photo's millimetres: 6 mm across a part at four fifths its traced
+  // size is 7.5 mm of the photo
+  await fillField(page, 'realLength', String(real));
+  await expect.poll(async () => (await sentRealLength(page)) ?? null).toBe(real);
+  await page.locator('#outlineShadowTrim').click();
+  const zoom = await scaleOf(page);
+  const from = (await outlinePoints(page))[2]!;
+  await drag(page, from, { x: from.x + 6 * zoom, y: from.y });
+  await expect.poll(async () => (await sentShadow(page))?.mm ?? 0).toBeGreaterThan(0);
+  expect(Math.abs((await sentShadow(page))!.mm - 6 / k)).toBeLessThanOrEqual(0.5);
+  expect(errors).toEqual([]);
+});
+
+test('an uploaded kit asks for each part\'s real length, one part at a time, and keeps it through a reload', async ({ page }) => {
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await openKit(page);
+  const field = page.locator('#realLength');
+  const note = page.locator('#realLengthNote');
+  const card = page.locator('#realSize');
+  // with several parts and none picked there is no one length to give
+  await expect(field).toBeDisabled();
+  await expect(field).toHaveValue('');
+  await expect(note).toHaveText('Select a part to set its real length.');
+  await expect(card).toHaveClass(/ask/);
+  // the picked part's traced length; an uploaded tool asks for the real one
+  await page.locator('#partList [role=option]').nth(0).click();
+  await expect(field).toBeEnabled();
+  await expect(note).toHaveText(/^Traced at [\d.]+ mm long\./);
+  await expect(note).toHaveClass(/warn/);
+  await expect(card).toHaveClass(/ask/);
+  const traced = Number(await field.inputValue());
+  expect(traced).toBeGreaterThan(20);
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath('real-size-ask.png') });
+  const real = Math.round(traced * 9.5) / 10;
+  await fillField(page, 'realLength', String(real));
+  await expect.poll(async () => (await sentRealLength(page, 0)) ?? null).toBe(real);
+  expect((await sentRealLength(page, 1)) ?? null).toBeNull();
+  await expect(note).toHaveText(new RegExp(`^Traced at ${traced} mm, sized to ${real} mm \\(95(\\.\\d)?%\\)\\.$`));
+  await expect(note).not.toHaveClass(/warn/);
+  await expect(card).not.toHaveClass(/ask/);
+  // the other part has none of its own yet
+  await page.locator('#partList [role=option]').nth(1).click();
+  await expect(note).toHaveText(/^Traced at [\d.]+ mm long\./);
+  await expect(card).toHaveClass(/ask/);
+  await expect(page.locator('#realLengthClear')).toBeHidden();
+  expect(Number(await field.inputValue())).not.toBe(real);
+  // the layout is saved half a second after its last change
+  await page.waitForTimeout(700);
+  await page.reload();
+  await open(page);
+  await page.locator('#tool').selectOption(KIT);
+  await expect(page.locator('#exp')).toBeEnabled({ timeout: 60_000 });
+  await page.locator('#partList [role=option]').nth(0).click();
+  await expect(field).toHaveValue(String(real));
+  await expect(page.locator('#realLengthClear')).toBeVisible();
+  await expect.poll(async () => (await sentRealLength(page, 0)) ?? null).toBe(real);
+  expect(errors).toEqual([]);
+});
+
 // ---- tool files: an uploaded tool with its layout and the bin's settings, saved to a file and opened again
 test('a tool is saved to a file and opened again as it was, without tracing it again', async ({ page, context }) => {
   test.skip(!existsSync(MODEL), 'Model not cached: run the unit tests once (npm test) to download web/.cache/model_fp16.onnx');

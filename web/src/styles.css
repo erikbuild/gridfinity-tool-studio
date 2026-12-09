@@ -225,6 +225,10 @@ input[type=checkbox][role=switch].mixed::before{transform:translateX(7px);opacit
   box-shadow:var(--shadow-pill);color:var(--label);font:var(--t-body);font-variant-numeric:tabular-nums}
 .cells input:disabled{background:var(--fill);box-shadow:none;color:var(--label-2)}
 .cells .unit{margin-left:2px}
+#realLength{width:76px}
+#realLengthClear{margin-right:4px}
+#realLengthClear[hidden]{display:none}
+.card.ask{box-shadow:inset 0 0 0 1.5px var(--accent)}
 #hiddenParts .row > span{font:var(--t-body)}
 
 .card:has(#slotOn:not(:checked)) .row.slider{opacity:.5}

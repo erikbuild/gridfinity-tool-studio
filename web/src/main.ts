@@ -9,6 +9,7 @@ import { binSize, bounds, maxDepth, type Vec2 } from './geometry/pocket';
 import { normalizeDeg, placeRing, uploadId, type Layout, type Placement } from './kit';
 import { hitTest, LayoutView, lockedCells, turnAbout } from './layout-view';
 import { clampParams, DEFAULTS, MAX_CELLS, type Params } from './params';
+import { lengthScale, realLengthRange, withRealLength } from './real-length';
 import { loadUploads, removeUpload, saveLayout, saveUpload, touchUpload, type StoredUpload } from './storage';
 import { binSettings, freeLabel, packTool, toolFileName, ToolFileError, unpackTool, type BinSettings } from './tool-file';
 import { count, uploadErrorEvent } from './count';
@@ -984,6 +985,7 @@ function syncInspector(): void {
     row.append(name, btn);
     return row;
   }));
+  syncRealLength();
   // the pocket size of the selected (or only) part, and which parts in scope aren't symmetric enough
   const shown = r && (r.parts.length === 1 ? r.parts[0] : sel ? trace(sel.part) : undefined);
   const m = shown?.measure;
@@ -1097,6 +1099,69 @@ for (const [id, deg] of [['rot0', 0], ['rot90', 90]] as const) {
   });
 }
 $('scopeClear').addEventListener('click', () => layoutView.select(null));
+
+// ---- real size: one part's length as measured on the tool itself, which its trace is sized to. It is the
+// part's `realLength` in the layout, so it is saved, undone and sent to the worker like any other layout change.
+/** A length as the field and its note give it: to a tenth of a millimetre as traced, as typed when real. */
+const tenth = (v: number) => String(+v.toFixed(1));
+/** The part the Real length field is for (the selected one, or the only visible one) and the length it was
+ * traced at; null with several parts and none selected, or before the tool's outline is there. */
+function measuredPart(): { pl: Placement; traced: number } | null {
+  const l = currentLayout();
+  const r = outlineNow();
+  if (!l || !r) return null;
+  const vis = l.placements.filter((pl) => !pl.hidden);
+  const pl = selectedIn(l) ?? (vis.length === 1 ? vis[0] : undefined);
+  const traced = pl && r.parts.find((q) => q.id === pl.part)?.tracedLength;
+  return pl && traced ? { pl, traced } : null;
+}
+/** A length that was refused, said under the field while its part is still the one shown. */
+let refusedLength: { tool: string; part: string; text: string } | null = null;
+/** The field, its button and its note for the part they are for. An uploaded tool's part without a real length
+ * asks for one: its card is ringed and its note stands out. A field being typed in keeps its text unless `force`. */
+function syncRealLength(force = false): void {
+  const el = input('realLength'), note = $('realLengthNote');
+  const m = measuredPart();
+  const real = m?.pl.realLength;
+  el.disabled = !m;
+  if (!m) el.value = '';
+  else if (force || el !== document.activeElement) el.value = real === undefined ? tenth(m.traced) : trim(real);
+  $('realLengthClear').hidden = real === undefined;
+  const vis = currentLayout()?.placements.filter((pl) => !pl.hidden) ?? [];
+  const ask = isUpload(toolMenu.value) && (m ? real === undefined : vis.some((pl) => pl.realLength === undefined));
+  $('realSize').classList.toggle('ask', ask);
+  if (refusedLength && (refusedLength.tool !== toolMenu.value || refusedLength.part !== m?.pl.part)) refusedLength = null;
+  const text = refusedLength?.text ?? (!m ? (vis.length > 1 ? 'Select a part to set its real length.' : '')
+    : real === undefined
+      ? `Traced at ${tenth(m.traced)} mm long. A photo makes a thick tool look bigger than it is: measure the tool and type its real length.`
+      : `Traced at ${tenth(m.traced)} mm, sized to ${trim(m.traced * lengthScale(m.traced, real))} mm (${tenth(lengthScale(m.traced, real) * 100)}%).`);
+  // a status: said again only when it changes
+  if (note.textContent !== text) note.textContent = text;
+  note.classList.toggle('warn', ask || !!refusedLength);
+}
+/** Give the field's part the real length `real` (undefined: none), as one undo step. One the trace cannot be
+ * sized to is refused, and the note gives the range. */
+function setRealLength(real: number | undefined): void {
+  const m = measuredPart();
+  const l = currentLayout();
+  if (!m || !l) return;
+  refusedLength = null;
+  const [least, most] = realLengthRange(m.traced);
+  if (real !== undefined && !(real >= least && real <= most)) {
+    refusedLength = { tool: toolMenu.value, part: m.pl.part, text: `A real length for this trace is between ${least} and ${most} mm.` };
+  } else if (real !== m.pl.realLength) {
+    const next = withRealLength(m.pl, m.traced, real);
+    layoutView.apply({ ...l, placements: l.placements.map((pl) => (pl === m.pl ? next : pl)) }, l);
+  }
+  syncRealLength(true);
+}
+input('realLength').addEventListener('change', () => {
+  const el = input('realLength');
+  // what is not a number leaves the length as it was; an empty field is no real length
+  if (el.validity.badInput) syncRealLength(true);
+  else setRealLength(el.value.trim() === '' ? undefined : +el.value);
+});
+$('realLengthClear').addEventListener('click', () => setRealLength(undefined));
 $('hiddenParts').addEventListener('click', (e) => {
   const id = (e.target as HTMLElement).closest<HTMLElement>('button[data-part]')?.dataset.part;
   const l = currentLayout();
