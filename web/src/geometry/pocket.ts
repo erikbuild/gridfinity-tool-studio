@@ -102,7 +102,7 @@ function largestPart(cs: CrossSection, scope: Scope): CrossSection {
 }
 
 /** Outer contour of a single-part cross-section, counter-clockwise. */
-function outerRing(cs: CrossSection): Ring {
+export function outerRing(cs: CrossSection): Ring {
   let best: Ring = [];
   let bestArea = 0;
   for (const poly of cs.toPolygons()) {
