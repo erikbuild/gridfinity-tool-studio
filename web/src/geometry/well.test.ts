@@ -6,12 +6,20 @@ import { initManifold } from './manifold';
 import { signedArea, type Box2, type Ring } from './pocket';
 import {
   cleanWell, cleanWells, deepenedWell, hitWell, inWell, MAX_WELLS, moveWell, newWell, resizeWell, sizedWell, throughWell,
-  wellGrips, wellInPocket, wellRing, wellRoom, type CircleWell, type RectWell, type Well,
+  turnedWell, wellGrips, wellInPocket, wellRing, wellRoom, wellTurnHandle, type CircleWell, type RectWell, type Well,
 } from './well';
 
 const circle = (over: Partial<CircleWell> = {}): CircleWell => ({ kind: 'circle', x: 0, y: 0, d: 10, deeper: 2, ...over });
 const rect = (over: Partial<RectWell> = {}): RectWell => ({ kind: 'rect', x: 0, y: 0, w: 10, h: 6, deeper: 2, ...over });
 const BOX: Box2 = { xmin: -40, ymin: -100, xmax: 60, ymax: 100 };
+/** Expect `ring` to be the points `want`, each to within a billionth of a millimetre. */
+const expectRing = (ring: Ring, want: Ring) => {
+  expect(ring).toHaveLength(want.length);
+  ring.forEach((q, i) => {
+    expect(q[0]).toBeCloseTo(want[i]![0], 9);
+    expect(q[1]).toBeCloseTo(want[i]![1], 9);
+  });
+};
 
 describe('cleanWell', () => {
   it('keeps a sound circle and a sound rectangle as they are', () => {
@@ -48,6 +56,20 @@ describe('cleanWell', () => {
     expect(cleanWell({ ...rect(), through: 'yes' })).toEqual(rect());
     expect('through' in cleanWell({ ...circle(), through: 1 })!).toBe(false);
   });
+
+  it('keeps a rectangle\'s angle, folded into (-90, 90] and to a hundredth of a degree', () => {
+    expect(cleanWell(rect({ rot: 30 }))).toEqual(rect({ rot: 30 }));
+    expect(cleanWell(rect({ rot: 120 }))).toEqual(rect({ rot: -60 }));
+    expect(cleanWell(rect({ rot: -90 }))).toEqual(rect({ rot: 90 }));
+    expect(cleanWell(rect({ rot: 3.14159, through: true }))).toEqual(rect({ rot: 3.14, through: true }));
+  });
+
+  it('gives an upright rectangle, and any circle, no angle', () => {
+    expect('rot' in cleanWell(rect({ rot: 0 }))!).toBe(false);
+    expect('rot' in cleanWell(rect({ rot: 180 }))!).toBe(false);
+    expect('rot' in cleanWell({ ...rect(), rot: '30' })!).toBe(false);
+    expect('rot' in cleanWell({ ...circle(), rot: 30 })!).toBe(false);
+  });
 });
 
 describe('cleanWells', () => {
@@ -72,6 +94,13 @@ describe('cleanWells', () => {
 describe('wellRing', () => {
   it('is a rectangle\'s four corners', () => {
     expect(wellRing(rect({ x: 5, y: -3, w: 4, h: 2 }))).toEqual([[3, -4], [7, -4], [7, -2], [3, -2]]);
+  });
+
+  it('is a turned rectangle\'s corners, turned about its middle', () => {
+    // a quarter turn takes (x, y) from the middle to (-y, x)
+    expectRing(wellRing(rect({ x: 5, y: -3, rot: 90 })), [[8, -8], [8, 2], [2, 2], [2, -8]]);
+    const r = Math.SQRT1_2;
+    expectRing(wellRing(rect({ w: 2, h: 2, rot: 45 })), [[0, -2 * r], [2 * r, 0], [0, 2 * r], [-2 * r, 0]]);
   });
 
   it('is a circle as 64 points on its rim, the first level with the centre', () => {
@@ -100,6 +129,15 @@ describe('inWell', () => {
     expect(inWell(circle(), [4.5, 4.5])).toBe(false);
     expect(inWell(rect({ w: 10, h: 10 }), [4.5, 4.5])).toBe(true);
   });
+
+  it('a turned rectangle takes its length and width with it', () => {
+    // 10 wide and 6 long, a quarter turn: now 6 across and 10 up and down
+    const w = rect({ x: 5, y: 5, rot: 90 });
+    expect(inWell(w, [5, 9.5])).toBe(true);
+    expect(inWell(w, [9.5, 5])).toBe(false);
+    expect(inWell(w, [8.1, 5])).toBe(false);
+    expect(inWell(w, [8.1, 5], 0.2)).toBe(true);
+  });
 });
 
 describe('wellGrips', () => {
@@ -107,8 +145,28 @@ describe('wellGrips', () => {
     expect(wellGrips(rect({ x: 5, y: -3, w: 4, h: 2 }))).toEqual([[3, -4], [7, -4], [7, -2], [3, -2]]);
   });
 
+  it('are a turned rectangle\'s corners, where they are turned to', () => {
+    expectRing(wellGrips(rect({ x: 5, y: -3, rot: 90 })), [[8, -8], [8, 2], [2, 2], [2, -8]]);
+  });
+
   it('are the four ends of a circle\'s level and upright diameters', () => {
     expect(wellGrips(circle({ x: 5, y: -3, d: 10 }))).toEqual([[10, -3], [5, 2], [0, -3], [5, -8]]);
+  });
+});
+
+describe('wellTurnHandle', () => {
+  it('is beyond the middle of a rectangle\'s top edge, by the gap asked for', () => {
+    expect(wellTurnHandle(rect({ x: 5, y: -3 }), 4)).toEqual([5, -10]);
+  });
+
+  it('turns with the rectangle', () => {
+    const at = wellTurnHandle(rect({ x: 5, y: -3, rot: 90 }), 4)!;
+    expect(at[0]).toBeCloseTo(12, 9);
+    expect(at[1]).toBeCloseTo(-3, 9);
+  });
+
+  it('is nowhere on a circle, which has no angle', () => {
+    expect(wellTurnHandle(circle(), 4)).toBeNull();
   });
 });
 
@@ -143,6 +201,45 @@ describe('resizeWell', () => {
     expect(w).toEqual(rect({ x: 0.06, y: 0.495, w: 10.12, h: 6.99 }));
     expect(wellGrips(w)[0]![0]).toBeCloseTo(-5, 9);
     expect(wellGrips(w)[0]![1]).toBeCloseTo(-3, 9);
+  });
+});
+
+describe('resizeWell on a turned rectangle', () => {
+  it('moves the dragged corner and keeps the opposite one where it is, in the rectangle\'s own frame', () => {
+    // a quarter turn: grip 2 is at (-3, 5) and its opposite, grip 0, at (3, -5)
+    const w = resizeWell(rect({ rot: 90 }), 2, [-5, 9]) as RectWell;
+    expect([w.w, w.h, w.rot]).toEqual([14, 8, 90]);
+    expect(w.x).toBeCloseTo(-1, 9);
+    expect(w.y).toBeCloseTo(2, 9);
+    expectRing([wellGrips(w)[0]!, wellGrips(w)[2]!], [[3, -5], [-5, 9]]);
+  });
+
+  it('keeps the fixed corner at any angle', () => {
+    const was = rect({ x: 4, y: -2, rot: 33 });
+    const w = resizeWell(was, 1, [20, 11]);
+    expect(Math.hypot(wellGrips(w)[3]![0] - wellGrips(was)[3]![0], wellGrips(w)[3]![1] - wellGrips(was)[3]![1])).toBeLessThan(0.01);
+  });
+});
+
+describe('turnedWell', () => {
+  it('turns a rectangle to an angle, folded into (-90, 90]', () => {
+    expect(turnedWell(rect(), 30)).toEqual(rect({ rot: 30 }));
+    expect(turnedWell(rect({ rot: 30 }), 100)).toEqual(rect({ rot: -80 }));
+    expect(turnedWell(rect({ through: true }), 12.345)).toEqual(rect({ through: true, rot: 12.35 }));
+  });
+
+  it('stands a rectangle upright again with no angle left on it', () => {
+    expect('rot' in turnedWell(rect({ rot: 30 }), 0)).toBe(false);
+    expect(turnedWell(rect({ rot: 30 }), 180)).toEqual(rect());
+  });
+
+  it('leaves a well as it is when the angle is the one it has, is not a number, or it is a circle', () => {
+    const w = rect({ rot: 30 });
+    expect(turnedWell(w, 30)).toBe(w);
+    expect(turnedWell(w, 210)).toBe(w);
+    expect(turnedWell(w, NaN)).toBe(w);
+    const c = circle();
+    expect(turnedWell(c, 30)).toBe(c);
   });
 });
 

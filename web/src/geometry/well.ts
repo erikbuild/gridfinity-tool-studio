@@ -1,9 +1,9 @@
-// ABOUTME: Wells: deeper spots in a pocket's floor, each a circle or an upright rectangle in its part's frame (mm).
+// ABOUTME: Wells: deeper spots in a pocket's floor, each a circle or a rectangle in its part's frame (mm).
 // ABOUTME: Their outline, the limits they are kept within, picking, and the edits the Outline pane makes to them.
 import type { ManifoldToplevel } from 'manifold-3d';
 import { clamp } from '../params';
 import { CIRCULAR_SEGMENTS } from './constants';
-import { ringsInside, type Box2, type Ring, type Vec2 } from './pocket';
+import { ringsInside, rotate, type Box2, type Ring, type Vec2 } from './pocket';
 
 export interface CircleWell {
   kind: 'circle';
@@ -19,9 +19,11 @@ export interface RectWell {
   kind: 'rect';
   x: number;
   y: number;
-  /** Width (along x) and length (along y). */
+  /** Width (along x) and length (along y), as it stands upright. */
   w: number;
   h: number;
+  /** How far it is turned about its centre (degrees, as `rotate` turns), in (-90, 90]; upright without one. */
+  rot?: number;
   deeper: number;
   through?: true;
 }
@@ -53,6 +55,11 @@ const depth = (v: number) => clamp(v, WELL_DEEPER[0], WELL_DEEPER[1]);
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** An angle to 0.01° and folded into (-90, 90]: a rectangle turned half way round is the same rectangle. */
+const turn = (deg: number) => {
+  const r = r2(deg % 180);
+  return r > 90 ? r2(r - 180) : r <= -90 ? r2(r + 180) : r || 0;
+};
 
 /** `v` as a well with its sizes, depth and position within their limits; null when it is not a well. */
 export function cleanWell(v: unknown): Well | null {
@@ -69,7 +76,8 @@ export function cleanWell(v: unknown): Well | null {
     return { kind: 'circle', ...at, d: size(q.d), ...cut };
   }
   if (q.kind === 'rect' && isNum(q.w) && isNum(q.h)) {
-    return { kind: 'rect', ...at, w: size(q.w), h: size(q.h), ...cut };
+    const rot = isNum(q.rot) ? turn(q.rot) : 0;
+    return { kind: 'rect', ...at, w: size(q.w), h: size(q.h), ...(rot ? { rot } : {}), ...cut };
   }
   return null;
 }
@@ -82,20 +90,32 @@ export function cleanWells(v: unknown): Well[] {
   return v.flatMap((q) => cleanWell(q) ?? []).slice(0, MAX_WELLS);
 }
 
-/** Half a well's extent along x and y. */
+/** Half a well's extent along x and y, as it stands upright. */
 function half(w: Well): Vec2 {
   return w.kind === 'circle' ? [w.d / 2, w.d / 2] : [w.w / 2, w.h / 2];
 }
 
-/** The corners of a well's bounding box, in the order (−,−), (+,−), (+,+), (−,+). */
+/** The corners of an upright well's bounding box, in the order (−,−), (+,−), (+,+), (−,+). */
 const SIGNS: readonly Vec2[] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 
-/** A well's outline: a rectangle's corners, or a circle as CIRCULAR_SEGMENTS points from the one level with its
- * centre. */
+/** A point given from a well's centre, in the frame the well is upright in, as it lies in the part's frame. */
+function fromWell(w: Well, [x, y]: Vec2): Vec2 {
+  const [tx, ty] = w.kind === 'rect' && w.rot ? rotate([[x, y]], w.rot)[0]! : [x, y];
+  return [w.x + tx, w.y + ty];
+}
+
+/** A point of the part's frame, from a well's centre in the frame the well is upright in. */
+function toWell(w: Well, [x, y]: Vec2): Vec2 {
+  const d: Vec2 = [x - w.x, y - w.y];
+  return w.kind === 'rect' && w.rot ? rotate([d], -w.rot)[0]! : d;
+}
+
+/** A well's outline: a rectangle's corners (turned as it is), or a circle as CIRCULAR_SEGMENTS points from the
+ * one level with its centre. */
 export function wellRing(w: Well): Ring {
   const [hx, hy] = half(w);
   if (w.kind === 'rect') {
-    return SIGNS.map(([sx, sy]): Vec2 => [w.x + sx * hx, w.y + sy * hy]);
+    return SIGNS.map(([sx, sy]) => fromWell(w, [sx * hx, sy * hy]));
   }
   return Array.from({ length: CIRCULAR_SEGMENTS }, (_, i): Vec2 => {
     const t = (2 * Math.PI * i) / CIRCULAR_SEGMENTS;
@@ -106,7 +126,7 @@ export function wellRing(w: Well): Ring {
 /** Whether `at` is inside the well grown by `reach`. */
 export function inWell(w: Well, at: Vec2, reach = 0): boolean {
   const [hx, hy] = half(w);
-  const dx = at[0] - w.x, dy = at[1] - w.y;
+  const [dx, dy] = toWell(w, at);
   return w.kind === 'circle' ? Math.hypot(dx, dy) <= hx + reach : Math.abs(dx) <= hx + reach && Math.abs(dy) <= hy + reach;
 }
 
@@ -120,16 +140,24 @@ export function wellGrips(w: Well): Vec2[] {
   return [[w.x + r, w.y], [w.x, w.y + r], [w.x - r, w.y], [w.x, w.y - r]];
 }
 
+/** Where a rectangle's turn handle is: `gap` mm beyond the middle of the edge that is its top while it stands
+ * upright. Null for a circle, which has no angle. */
+export function wellTurnHandle(w: Well, gap: number): Vec2 | null {
+  return w.kind === 'rect' ? fromWell(w, [0, -(w.h / 2 + gap)]) : null;
+}
+
 /** `w` resized by dragging grip `grip` to `to`. A rectangle keeps the corner opposite the grip where it is and
- * spans from it to `to`; a circle keeps its centre and reaches `to`. */
+ * spans from it to `to`, along its own sides; a circle keeps its centre and reaches `to`. */
 export function resizeWell(w: Well, grip: number, to: Vec2): Well {
   if (w.kind === 'circle') {
     return { ...w, d: r2(size(2 * Math.hypot(to[0] - w.x, to[1] - w.y))) };
   }
   const [sx, sy] = SIGNS[grip] ?? SIGNS[0]!;
-  const ox = w.x - (sx * w.w) / 2, oy = w.y - (sy * w.h) / 2;
-  const nw = r2(size(Math.abs(to[0] - ox))), nh = r2(size(Math.abs(to[1] - oy)));
-  return { ...w, w: nw, h: nh, x: r3(ox + ((to[0] >= ox ? 1 : -1) * nw) / 2), y: r3(oy + ((to[1] >= oy ? 1 : -1) * nh) / 2) };
+  const [tx, ty] = toWell(w, to);
+  const ox = -(sx * w.w) / 2, oy = -(sy * w.h) / 2;
+  const nw = r2(size(Math.abs(tx - ox))), nh = r2(size(Math.abs(ty - oy)));
+  const [x, y] = fromWell(w, [ox + ((tx >= ox ? 1 : -1) * nw) / 2, oy + ((ty >= oy ? 1 : -1) * nh) / 2]);
+  return { ...w, w: nw, h: nh, x: r3(x), y: r3(y) };
 }
 
 /** `w` with its centre at `to`, kept inside `within`. */
@@ -147,6 +175,20 @@ export function sizedWell(w: Well, a: number, b?: number): Well {
 /** `w` cut `deeper` mm below the pocket's floor; left as it was when that is not a number. */
 export function deepenedWell(w: Well, deeper: number): Well {
   return isNum(deeper) ? { ...w, deeper: r2(depth(deeper)) } : w;
+}
+
+/** A rectangle turned to `rot` degrees about its centre. A circle, or an angle that is not a number, leaves `w`
+ * as it was. */
+export function turnedWell(w: Well, rot: number): Well {
+  if (w.kind !== 'rect' || !isNum(rot)) {
+    return w;
+  }
+  const next = turn(rot);
+  if (next === (w.rot ?? 0)) {
+    return w;
+  }
+  const { rot: _was, ...rest } = w;
+  return next ? { ...rest, rot: next } : rest;
 }
 
 /** `w` cut through the bin's base when `on`, else down to its own floor, `deeper` mm below the pocket's. */

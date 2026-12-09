@@ -559,6 +559,23 @@ describe('wells in the build', () => {
     }
   });
 
+  it('cuts a turned rectangle well as it is turned', async () => {
+    const [x, y] = slotMiddle((await outline(params, deps)).parts[0]!.pocket);
+    const layout = one([{ kind: 'rect', x, y, w: 6, h: 3, rot: 90, deeper: 3 }]);
+    const kit = placeKit(deps.manifold, await diskPresets.get('needlenose'), params, layout);
+    const cuts = wellCuts(deps.manifold, kit, binLayout(kit, params));
+    expect(cuts).toHaveLength(1);
+    // a quarter turn: 6 mm across the well is 6 mm along the bin's y
+    const cb = bounds(cuts[0]!.ring);
+    expect(cb.xmax - cb.xmin).toBeCloseTo(3, 6);
+    expect(cb.ymax - cb.ymin).toBeCloseTo(6, 6);
+    // at any other angle it is still all of the rectangle
+    const plain = await build(params, deps, one());
+    const welled = await build(params, deps, one([{ kind: 'rect', x, y, w: 6, h: 3, rot: 30, deeper: 3 }]));
+    expect(Math.abs(volume(plain) - volume(welled) - 18 * 3)).toBeLessThan(1);
+    expect(welled.depthMarks).toHaveLength(2);
+  });
+
   it('keeps a well inside the bin\'s walls, even where its pocket sticks out of a locked bin', async () => {
     // a 2 × 5 bin with the needle-nose pushed until its pocket is 3 mm past the bin's right side
     const pocket = (await outline(params, deps, one())).parts[0]!.pocket;
