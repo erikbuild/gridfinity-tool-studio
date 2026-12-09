@@ -470,8 +470,11 @@ html.inactive input[type=range]{--fill-color:var(--label-3)}
   font:var(--t-callout);color:var(--label);display:grid;gap:8px}
 .notice p{margin:0}
 .notice .btn-pair{justify-content:flex-end}
+#toolName{height:var(--ctl-h);padding:0 8px;border:0;border-radius:var(--r-field);background:var(--bg-field);
+  box-shadow:var(--shadow-pill);color:var(--label);font:var(--t-body);cursor:text;min-width:0}
 .btn.primary{background:var(--accent);color:var(--label-on-accent)}
 .btn.primary:active{filter:brightness(.92)}
+.btn.primary:disabled{background:var(--fill);color:var(--label-3)}
 #upMsg.error{color:var(--destructive)}
 #upMsg.ok{color:var(--success)}
 .footer.legal{margin-top:20px}

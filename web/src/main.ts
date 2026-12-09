@@ -12,6 +12,7 @@ import { clampParams, DEFAULTS, MAX_CELLS, type Params } from './params';
 import { lengthScale, realLengthRange, withRealLength } from './real-length';
 import { loadUploads, removeUpload, saveLayout, saveUpload, touchUpload, type StoredUpload } from './storage';
 import { binSettings, freeLabel, packTool, toolFileName, ToolFileError, unpackTool, type BinSettings } from './tool-file';
+import { exportName, MAX_TOOL_NAME, suggestedName, toolName } from './tool-name';
 import { count, uploadErrorEvent } from './count';
 import { writeStl } from './stl';
 import { traceDxf, traceSvg, type TraceLayers } from './trace-export';
@@ -76,6 +77,8 @@ function addToolOption(t: ToolInfo, parent: HTMLElement = toolMenu): void {
 /** The uploads as they were added, by tool id: what Save writes to a file. */
 const uploads = new Map<string, UploadResult>();
 const isUpload = (id: string) => sheetUrls.has(id);
+/** What the files exported for the tool `id` are named after. */
+const exportNameOf = (id: string) => exportName(tools.find((t) => t.id === id) ?? { id, label: '' }, isUpload(id));
 /** Make an upload selectable: register it with the worker and add it to the menu. */
 function addUploadTool(u: UploadResult & Pick<StoredUpload, 'layout'>): void {
   if (u.layout) layouts.set(u.id, u.layout);
@@ -663,7 +666,7 @@ function saveStl(): void {
   const cur = exportable();
   if (!cur) return;
   count('export-stl');
-  download(new Blob([writeStl(cur.bin.positions, cur.bin.indices)], { type: 'model/stl' }), `gridfinity_${cur.tool}.stl`);
+  download(new Blob([writeStl(cur.bin.positions, cur.bin.indices)], { type: 'model/stl' }), `gridfinity_${exportNameOf(cur.tool)}.stl`);
 }
 expBtn.addEventListener('click', () => {
   exportWanted = true;
@@ -715,7 +718,7 @@ async function saveTrace(kind: 'svg' | 'dxf'): Promise<void> {
   await pendingOutline; // the outline for the latest settings
   if (!lastTrace) return;
   const label = toolMenu.selectedOptions[0]?.textContent ?? lastTrace.tool;
-  const base = `trace_${lastTrace.tool}`;
+  const base = `trace_${exportNameOf(lastTrace.tool)}`;
   count(kind === 'svg' ? 'export-svg' : 'export-dxf');
   if (kind === 'svg') download(new Blob([traceSvg(lastTrace.layers, label)], { type: 'image/svg+xml' }), `${base}.svg`);
   else download(new Blob([traceDxf(lastTrace.layers)], { type: 'application/dxf' }), `${base}.dxf`);
@@ -1251,22 +1254,48 @@ function say(text: string, tone: 'info' | 'ok' | 'error' = 'info'): void {
 }
 /** The model download needs the user's go-ahead once; afterwards it is in the Cache API. */
 let modelConsent = false;
-function askModelConsent(): Promise<boolean> {
-  const box = $('consent');
+/** Show `box` until it is answered. Each of `answers` is an element, the event on it that answers, and the
+ * answer that event gives; an event that gives undefined leaves the question open. */
+function asked<T>(box: HTMLElement, answers: [on: HTMLElement, event: string, answer: (e: Event) => T | undefined][]): Promise<T> {
   box.hidden = false;
-  $('consentYes').focus();
   return new Promise((resolve) => {
-    const done = (ok: boolean) => {
-      box.hidden = true;
-      $('consentYes').removeEventListener('click', yes);
-      $('consentNo').removeEventListener('click', no);
-      resolve(ok);
-    };
-    const yes = () => done(true);
-    const no = () => done(false);
-    $('consentYes').addEventListener('click', yes);
-    $('consentNo').addEventListener('click', no);
+    const answered = new AbortController();
+    for (const [on, event, answer] of answers) {
+      on.addEventListener(event, (e) => {
+        const a = answer(e);
+        if (a === undefined) return;
+        answered.abort();
+        box.hidden = true;
+        resolve(a);
+      }, { signal: answered.signal });
+    }
   });
+}
+function askModelConsent(): Promise<boolean> {
+  const answer = asked($('consent'), [[$('consentYes'), 'click', () => true], [$('consentNo'), 'click', () => false]]);
+  $('consentYes').focus();
+  return answer;
+}
+const nameField = input('toolName');
+nameField.maxLength = MAX_TOOL_NAME;
+/** Continue is for a field with a name in it. */
+const syncNaming = () => void ($<HTMLButtonElement>('namingYes').disabled = !toolName(nameField.value));
+nameField.addEventListener('input', syncNaming);
+// the text is selected whenever the field is entered, so typing replaces the suggestion
+nameField.addEventListener('focus', () => nameField.select());
+/** Ask what the tool about to be traced is called, offering `suggested`. Null when the upload is called off. */
+function askToolName(suggested: string): Promise<string | null> {
+  nameField.value = suggested;
+  syncNaming();
+  const answer = asked<string | null>($('naming'), [
+    [$('naming'), 'submit', (e) => {
+      e.preventDefault();
+      return toolName(nameField.value) || undefined;
+    }],
+    [$('namingNo'), 'click', () => null],
+  ]);
+  nameField.focus();
+  return answer;
 }
 function showProgress(p: Progress): void {
   if (p.stage === 'sheet') say('Finding the sheet…');
@@ -1303,11 +1332,16 @@ async function uploadPhoto(file: File): Promise<void> {
     count('model-yes');
     modelConsent = true;
   }
+  say('');
+  const name = await askToolName(suggestedName(file.name));
+  if (name === null) {
+    say('Upload cancelled.');
+    return;
+  }
   say('Reading the photo…');
   uploadStage.decoding = true;
   const image = await decodePhoto(file, file.name);
   uploadStage.decoding = false;
-  const name = file.name.replace(/\.[^.]+$/, '').slice(0, 40);
   const t = await client.request('upload', { image, name }, [image.data.buffer], showProgress);
   if (!t) return;
   const saved = await keepUpload(t);

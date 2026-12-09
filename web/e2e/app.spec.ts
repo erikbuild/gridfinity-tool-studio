@@ -1,5 +1,5 @@
 // End-to-end: presets, the 2D trace, the layout editor, the 3D build and STL export, the upload flow
-// (model consent, tracing, persistence across reloads, removal, errors) and a two-part kit from photo to export. The 88 MB model and the onnxruntime wasm are served
+// (model consent, the tool's name, tracing, persistence across reloads, removal, errors) and a two-part kit from photo to export. The 88 MB model and the onnxruntime wasm are served
 // from local copies (web/.cache and node_modules) instead of Hugging Face and jsDelivr.
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -81,6 +81,13 @@ async function open(page: Page, url = './'): Promise<void> {
   await expect(page.locator('.trace')).toHaveClass(/ready/);
   await expect(page.locator('#exp')).toBeEnabled({ timeout: 60_000 });
   await expect(page.locator('#exp')).toHaveText(/Export STL/);
+}
+
+/** Pick `file` as a tool's photo, agree to the model download and keep the name the app suggests. */
+async function uploadPhoto(page: Page, file: string | { name: string; mimeType: string; buffer: Buffer }): Promise<void> {
+  await page.locator('#upFile').setInputFiles(file);
+  await page.locator('#consentYes').click();
+  await page.locator('#namingYes').click();
 }
 
 /** Opaque pixels drawn on the trace canvas. */
@@ -171,15 +178,42 @@ test('an uploaded photo is traced, survives a reload and can be removed', async 
   await expect(page.locator('#upBtn')).toBeEnabled();
   expect(seen.model).toBe(0);
 
+  // agreed to: the tool's name is asked for next, starting as the photo's file name, selected to type over
+  const uploaded = page.locator('#tool optgroup[label="Your uploads"] option');
+  const name = page.locator('#toolName');
   await page.locator('#upFile').setInputFiles(STRIPPER);
   await page.locator('#consentYes').click();
+  await expect(page.locator('#naming')).toBeVisible();
+  await expect(name).toHaveValue('stripper');
+  await expect(name).toBeFocused();
+  expect(await name.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 8]);
+  // without a name there is no going on
+  await name.fill('   ');
+  await expect(page.locator('#namingYes')).toBeDisabled();
+  await name.press('Enter');
+  await expect(page.locator('#naming')).toBeVisible();
+  // Cancel there traces nothing and downloads nothing
+  await page.locator('#namingNo').click();
+  await expect(page.locator('#naming')).toBeHidden();
+  await expect(page.locator('#upMsg')).toHaveText(/cancelled/);
+  await expect(page.locator('#upBtn')).toBeEnabled();
+  await expect(uploaded).toHaveCount(0);
+  expect(seen.model).toBe(0);
+
+  // the download is agreed to by now, so the next photo goes straight to its name; Enter takes what was typed
+  await page.locator('#upFile').setInputFiles(STRIPPER);
+  await expect(page.locator('#consent')).toBeHidden();
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('stripper');
+  await page.keyboard.type('1/4" stripper');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#naming')).toBeHidden();
   await expect(page.locator('#upBtn')).toBeDisabled();
-  await expect(page.locator('#upMsg')).toHaveText(/Added “stripper”/, { timeout: 200_000 });
+  await expect(page.locator('#upMsg')).toHaveText(/Added “1\/4" stripper”/, { timeout: 200_000 });
   await expect(page.locator('#upMsg')).toHaveClass(/ok/);
   await expect(page.locator('#upBtn')).toBeEnabled();
   expect(seen.model).toBe(1);
-  const uploaded = page.locator('#tool optgroup[label="Your uploads"] option');
-  await expect(uploaded).toHaveText(['stripper']);
+  await expect(uploaded).toHaveText(['1/4" stripper']);
   const id = await uploaded.getAttribute('value');
   await expect(page.locator('#tool')).toHaveValue(id!);
   await expect(page.locator('#rmRow')).toBeVisible();
@@ -190,11 +224,18 @@ test('an uploaded photo is traced, survives a reload and can be removed', async 
   await expect(page.locator('#previewMsg')).toBeEmpty();
   await expect.poll(() => tracePixels(page)).toBeGreaterThan(10_000);
   await page.screenshot({ path: test.info().outputPath('after-upload.png') });
+  // its files are named after it, with a dash for what a file name cannot hold
+  const [stl] = await Promise.all([page.waitForEvent('download'), page.locator('#exp').click()]);
+  expect(stl.suggestedFilename()).toBe('gridfinity_1-4- stripper.stl');
+  const [svg] = await Promise.all([page.waitForEvent('download'), page.locator('#expSvg').click()]);
+  expect(svg.suggestedFilename()).toBe('trace_1-4- stripper.svg');
+  const [toolFile] = await Promise.all([page.waitForEvent('download'), page.locator('#toolSave').click()]);
+  expect(toolFile.suggestedFilename()).toBe('1-4- stripper.gridfinity-tool.json');
 
   // persisted: still in the menu after a reload, and the model isn't downloaded again
   await page.reload();
   await open(page);
-  await expect(uploaded).toHaveText(['stripper']);
+  await expect(uploaded).toHaveText(['1/4" stripper']);
   await page.locator('#tool').selectOption(id!);
   await expect(page.locator('#rmRow')).toBeVisible();
   await expect(page.locator('#exp')).toBeEnabled({ timeout: 60_000 });
@@ -206,7 +247,7 @@ test('an uploaded photo is traced, survives a reload and can be removed', async 
   await expect(uploaded).toHaveCount(0);
   await expect(page.locator('#tool')).toHaveValue('groovejoint');
   await expect(page.locator('#rmRow')).toBeHidden();
-  await expect(page.locator('#upMsg')).toHaveText(/Removed “stripper”/);
+  await expect(page.locator('#upMsg')).toHaveText(/Removed “1\/4" stripper”/);
   await page.reload();
   await open(page);
   await expect(page.locator('#tool > option')).toHaveCount(2);
@@ -217,8 +258,7 @@ test('an uploaded photo is traced, survives a reload and can be removed', async 
 test('a photo without the calibration sheet shows the no-sheet error', async ({ page, context }) => {
   await offline(context);
   await open(page);
-  await page.locator('#upFile').setInputFiles({ name: 'plain.png', mimeType: 'image/png', buffer: plainPng() });
-  await page.locator('#consentYes').click();
+  await uploadPhoto(page, { name: 'plain.png', mimeType: 'image/png', buffer: plainPng() });
   await expect(page.locator('#upMsg')).toHaveClass(/error/, { timeout: 60_000 });
   await expect(page.locator('#upMsg')).toContainText(/marker|sheet/i);
   await expect(page.locator('#upBtn')).toBeEnabled();
@@ -478,8 +518,7 @@ test('layout persists: a moved upload keeps its placement after a reload', async
   await offline(context);
   await recordOutlines(page);
   await open(page);
-  await page.locator('#upFile').setInputFiles(STRIPPER);
-  await page.locator('#consentYes').click();
+  await uploadPhoto(page, STRIPPER);
   await expect(page.locator('#upMsg')).toHaveText(/Added “stripper”/, { timeout: 200_000 });
   const id = await page.locator('#tool').inputValue();
   // built (the button reads Export STL, not Updating…), so its outline is in and the Layout pane shows it: until
@@ -730,8 +769,7 @@ test('kit flow: a two-part photo is arranged, exported as STL and SVG, and kept'
   await open(page);
 
   // the composite photo (scripts/make_kit_photo.py): the flush cutter and the needle-nose pliers
-  await page.locator('#upFile').setInputFiles(KIT2);
-  await page.locator('#consentYes').click();
+  await uploadPhoto(page, KIT2);
   await expect(page.locator('#upMsg')).toHaveText(/Added “kit2” with 2 parts/, { timeout: 200_000 });
   const id = await page.locator('#tool').inputValue();
   await expect(page.locator('#layoutPane')).toBeVisible();
@@ -771,12 +809,12 @@ test('kit flow: a two-part photo is arranged, exported as STL and SVG, and kept'
 
   // the bin as a valid binary STL
   const [stlDl] = await Promise.all([page.waitForEvent('download'), page.locator('#exp').click()]);
-  expect(stlDl.suggestedFilename()).toBe(`gridfinity_${id}.stl`);
+  expect(stlDl.suggestedFilename()).toBe('gridfinity_kit2.stl');
   expect(checkStl(readFileSync((await stlDl.path())!))).toBeGreaterThan(1000);
 
   // the arrangement as SVG and DXF: a path per part in the tool and pocket layers, and the bin's outline
   const [svgDl] = await Promise.all([page.waitForEvent('download'), page.locator('#expSvg').click()]);
-  expect(svgDl.suggestedFilename()).toBe(`trace_${id}.svg`);
+  expect(svgDl.suggestedFilename()).toBe('trace_kit2.svg');
   const svg = readFileSync((await svgDl.path())!, 'utf8');
   expect(svg.match(/<path id="tool-p\d+"/g)).toEqual(['<path id="tool-p1"', '<path id="tool-p2"']);
   expect(svg.match(/<path id="pocket-p\d+"/g)).toEqual(['<path id="pocket-p1"', '<path id="pocket-p2"']);
@@ -2638,8 +2676,7 @@ test('a tool is saved to a file and opened again as it was, without tracing it a
   await expect(page.locator('#toolOpen')).toBeEnabled();
 
   // an upload, in a 5U bin without a lip, with a well
-  await page.locator('#upFile').setInputFiles(STRIPPER);
-  await page.locator('#consentYes').click();
+  await uploadPhoto(page, STRIPPER);
   await expect(msg).toHaveText(/Added “stripper”/, { timeout: 200_000 });
   await built();
   await expect(save).toBeEnabled();

@@ -7,8 +7,8 @@ It runs entirely in your browser: **https://gridfinitytools.com** (also at https
 
 1. **Print** the calibration sheet (Letter or A4, linked in the app) at 100 % / Actual Size.
 2. **Photograph** the tool lying flat on it, from straight above, flash on.
-3. **Upload** the photo, then tune the pocket, finger slot, bin height, depth and edge rounding, and watch the
-   bin update in 3D.
+3. **Upload** the photo and give the tool a name, then tune the pocket, finger slot, bin height, depth and edge
+   rounding, and watch the bin update in 3D.
 4. **Export STL** and print.
 
 The four corner markers on the sheet give exact real‑world scale and remove perspective, so the pocket is
@@ -200,6 +200,11 @@ on whenever the app is opened.
 millimetres, on separate layers, for laser‑cutting foam inserts or drawing your own bin in CAD. A kit with
 several parts is saved as arranged, one outline per part, with the bin's outer edge on a layer of its own. DXF is R12,
 which AutoCAD, Fusion, Onshape and LightBurn all open; DWG isn't offered because it's a closed format.
+
+The app asks for a tool's name when its photo is picked, before it traces anything. The field starts as the
+photo's file name, so Enter keeps that and typing replaces it. The name is how the tool is listed under
+**Saved tool**, and its files are named after it: `gridfinity_<tool name>.stl`, `trace_<tool name>.svg` and
+`.dxf`, and `<tool name>.gridfinity-tool.json`, with a dash for any character a file name can't hold.
 
 ## How it works
 

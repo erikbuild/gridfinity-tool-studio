@@ -369,6 +369,7 @@ They are still `<input type="checkbox">` with the same id and `checked` default.
 - `.btn{height:var(--ctl-h);padding:0 12px;border:0;border-radius:var(--r-control);background:var(--fill);color:var(--label);font:var(--t-body);display:inline-flex;align-items:center;justify-content:center;gap:6px}`. `:active{background:var(--fill-pressed)}`. No hover. `:disabled{color:var(--label-3)}`.
 - **Busy state:** `#upBtn:disabled::before`, a 12 px `.spinner` (see 3.11) placed before the label. While disabled the label reads dimmed. The script sets `#upMsg` to "Finding calibration sheet and tracing the tool…", which serves as the specific progress copy.
 - `#upFile` stays `<input type="file" accept="image/*">`, hidden via `hidden` or `display:none`.
+- **Name step** (`form#naming.notice`, after the model question `#consent` and in its look): shown once a photo is picked and the download is agreed to, before the photo is read. A label "Name this tool", a full-width text field (`#toolName`, at most 40 characters, in the look of the Size fields) holding the photo's file name without its extension, focused with its text selected, and **Cancel** (`#namingNo`) beside the primary **Continue** (`#namingYes`). Continue and Enter take the name; Continue is disabled while the field has none. Cancel ends the upload with "Upload cancelled." in `#upMsg`. The name is the tool's label, and an uploaded tool's STL, SVG and DXF are named after it.
 
 ### 3.7 Prominent button (`#exp`, **Export STL**)
 - The only tinted control. It sits in the inspector header.

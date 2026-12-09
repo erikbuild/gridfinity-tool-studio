@@ -32,19 +32,25 @@ async function open(page: Page): Promise<void> {
   await expect(page.locator('#exp')).toHaveText(/Export STL/);
 }
 
-/** Upload a photo, accept the model download if asked, and wait until it is traced. */
+/** Upload a photo, accept the model download if asked and the name the app suggests, and wait until it is traced. */
 async function upload(page: Page, file: string, name: string): Promise<void> {
   const msg = page.locator('#upMsg');
   const before = await msg.textContent();
   await page.locator('#upFile').setInputFiles(file);
-  // the consent prompt (first upload only), then the result; stop at the first error instead of timing out
+  // the consent prompt (first upload only), the tool's name, then the result; stop at the first error instead of timing out
   const state = async () => {
     if (await page.locator('#consent').isVisible()) return 'consent';
+    if (await page.locator('#naming').isVisible()) return 'naming';
     const cls = (await msg.getAttribute('class')) ?? '';
     return /\b(ok|error)\b/.test(cls) && (await msg.textContent()) !== before ? 'done' : 'busy';
   };
-  await expect.poll(state, { timeout: 120_000 }).not.toBe('busy');
-  if ((await state()) === 'consent') await page.locator('#consentYes').click();
+  const asked = () => expect.poll(state, { timeout: 120_000 }).not.toBe('busy');
+  await asked();
+  if ((await state()) === 'consent') {
+    await page.locator('#consentYes').click();
+    await asked();
+  }
+  if ((await state()) === 'naming') await page.locator('#namingYes').click();
   await expect.poll(state, { timeout: 420_000 }).toBe('done');
   await expect(page.locator('#upMsg')).toHaveText(new RegExp(`Added “${name}”`));
   await expect(page.locator('#exp')).toBeEnabled({ timeout: 90_000 });

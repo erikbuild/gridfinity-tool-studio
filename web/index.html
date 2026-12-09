@@ -153,6 +153,11 @@
       <p id="consentText">This downloads an 88 MB AI model once (about 1–2 minutes on mobile data). Continue?</p>
       <div class="btn-pair"><button class="btn" id="consentNo">Cancel</button><button class="btn primary" id="consentYes">Continue</button></div>
     </div>
+    <form class="notice" id="naming" aria-labelledby="namingText" hidden>
+      <label for="toolName" id="namingText">Name this tool</label>
+      <input type="text" id="toolName" autocomplete="off" spellcheck="false" enterkeyhint="go">
+      <div class="btn-pair"><button type="button" class="btn" id="namingNo">Cancel</button><button class="btn primary" id="namingYes">Continue</button></div>
+    </form>
     <ol class="tips">
       <li>Print the sheet at <b>100% / Actual Size</b>, then lay the tool flat on it.</li>
       <li><b>Tool bigger than the grid? That's fine.</b> It can run past the grid or off the paper. Just keep it off the 4 corner markers and fully in the photo.</li>
