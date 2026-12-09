@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { liveObjects } from '../../geometry/bin';
 import { initManifold } from '../../geometry/manifold';
-import { bounds, footprint, makePocket, type Ring } from '../../geometry/pocket';
-import { placeRing, settingsFromParams, type Layout } from '../../kit';
+import { bounds, footprint, makePocket, signedArea, type Ring } from '../../geometry/pocket';
+import { placeRing, settingsFromParams, type Layout, type Placement } from '../../kit';
 import { hausdorff, presetFixture, TOOLS } from '../../test/fixtures';
 import { DEFAULTS } from '../../params';
 import type { Deps } from '../deps';
@@ -17,6 +17,7 @@ import { outline } from './outline';
 import { binLayout, placeKit, wellCuts } from './placed';
 import type { Well } from '../../geometry/well';
 import { inRing } from '../../layout-view';
+import { mirrorScore } from '../../vision/symmetry';
 import type { BuildResult } from '../protocol';
 
 const readPublic = <T>(file: string): T =>
@@ -366,6 +367,17 @@ describe('edited outlines', () => {
   });
 });
 
+/** Volume of a built bin's mesh (mm³). */
+const volume = ({ positions: q, indices }: BuildResult): number => {
+  let v = 0;
+  for (let t = 0; t < indices.length; t += 3) {
+    const [a, b, c] = [indices[t]! * 3, indices[t + 1]! * 3, indices[t + 2]! * 3];
+    v += q[a]! * (q[b + 1]! * q[c + 2]! - q[b + 2]! * q[c + 1]!) - q[a + 1]! * (q[b]! * q[c + 2]! - q[b + 2]! * q[c]!)
+      + q[a + 2]! * (q[b]! * q[c + 1]! - q[b + 1]! * q[c]!);
+  }
+  return v / 6;
+};
+
 describe('wells in the build', () => {
   /** The needle-nose and the stripper as a two-part kit. */
   const kitPresets: PresetSource = {
@@ -391,16 +403,6 @@ describe('wells in the build', () => {
       return (y0 - y) * (y1 - y) < 0 ? [x0 + ((y - y0) / (y1 - y0)) * (x1 - x0)] : [];
     });
     return [(Math.min(...xs) + Math.max(...xs)) / 2, y];
-  };
-  /** Volume of a built bin's mesh (mm³). */
-  const volume = ({ positions: q, indices }: BuildResult): number => {
-    let v = 0;
-    for (let t = 0; t < indices.length; t += 3) {
-      const [a, b, c] = [indices[t]! * 3, indices[t + 1]! * 3, indices[t + 2]! * 3];
-      v += q[a]! * (q[b + 1]! * q[c + 2]! - q[b + 2]! * q[c + 1]!) - q[a + 1]! * (q[b]! * q[c + 2]! - q[b + 2]! * q[c]!)
-        + q[a + 2]! * (q[b]! * q[c + 1]! - q[b + 1]! * q[c]!);
-    }
-    return v / 6;
   };
   /** Distance from a point to the nearest side of a ring. */
   const toRingEdge = ([x, y]: [number, number], P: Ring): number => Math.min(...P.map(([x0, y0], i) => {
@@ -591,4 +593,103 @@ describe('wells in the build', () => {
     const welled = await build(kp, kd, kit([{ kind: 'circle', x, y, d: 10, deeper: 3 }]));
     expect(Math.abs(volume(plain) - volume(welled))).toBeLessThan(1e-6 * volume(plain));
   });
+});
+
+describe('a shadow trim', () => {
+  // no finger slot, so the pocket is the tool grown by the clearance; no round-overs, to keep the builds quick
+  const params = { ...DEFAULTS, tool: 'stripper', sym: false, slotOn: false, fillet: 0 };
+  const laid = (over: Partial<Placement> = {}, p = params): Layout =>
+    ({ placements: [{ part: 'p1', x: 0, y: 0, rot: 0, ...settingsFromParams(p), ...over }] });
+  /** A shadow 3 mm long, falling along the part's x. */
+  const shadow = { mm: 3, deg: 0 };
+  const width = (P: Ring) => bounds(P).xmax - bounds(P).xmin;
+  /** A strip 10 mm wide and 80 mm long, as a tool of its own. */
+  const STRIP: Ring = [[-5, -40], [5, -40], [5, 40], [-5, 40]];
+  const stripPresets: PresetSource = {
+    ...diskPresets,
+    get: async (id) => {
+      if (id !== 'strip') return diskPresets.get(id);
+      return {
+        ...(await diskPresets.get('stripper')), id: 'strip', outline_mm: STRIP, symmetric_outline_mm: STRIP, symmetry_score: 1,
+        symmetry_axis: { deg: 0, offset: 0, centre: [0, 0] },
+      };
+    },
+  };
+
+  it('takes the shadow off the trace and the pocket, on the side it falls to', async () => {
+    const r0 = await outline(params, deps, laid());
+    const r = await outline(params, deps, laid({ shadow }));
+    for (const ring of ['traced', 'tool', 'pocket'] as const) {
+      const [b0, b] = [bounds(r0.parts[0]![ring]), bounds(r.parts[0]![ring])];
+      expect(b.xmax).toBeCloseTo(b0.xmax - 3, 1);
+      expect(b.xmin).toBeCloseTo(b0.xmin, 1);
+      // across the shadow only the rounded ends go, where the part is narrower than the shadow is long
+      expect(b.ymin - b0.ymin).toBeGreaterThanOrEqual(-0.01);
+      expect(b.ymin - b0.ymin).toBeLessThan(1);
+      expect(b0.ymax - b.ymax).toBeGreaterThanOrEqual(-0.01);
+      expect(b0.ymax - b.ymax).toBeLessThan(1);
+    }
+    expect(r.parts[0]!.trimmed).toBe(true);
+    expect('trimmed' in r0.parts[0]!).toBe(false);
+    expect(r.parts[0]!.edited).toBe(false);
+    expect(r.layout.placements[0]!.shadow).toEqual(shadow);
+  });
+
+  it('makes the symmetric outline, and its axis, from the trimmed trace', async () => {
+    const sym = { ...params, tool: 'needlenose', sym: true };
+    const r0 = await outline(sym, deps, laid({}, sym));
+    const r = await outline(sym, deps, laid({ shadow }, sym));
+    const { traced, mirror } = r.parts[0]!;
+    expect(mirrorScore(deps.manifold, traced, mirror.centre, mirror.deg, mirror.offset)).toBeGreaterThan(0.99);
+    // 3 mm off one side moves the axis about half that way, and the mirrored outline is about 3 mm narrower
+    expect(width(traced)).toBeLessThan(width(r0.parts[0]!.traced) - 2);
+    expect(width(traced)).toBeGreaterThan(width(r0.parts[0]!.traced) - 4);
+    expect(mirror.centre[0]).toBeLessThan(r0.parts[0]!.mirror.centre[0] - 1);
+    expect(r.parts[0]!.sheetAxis).toBeDefined();
+  });
+
+  it('still cuts the pocket from an edited outline, and reports the trimmed trace', async () => {
+    const r0 = await outline(params, deps, laid());
+    const trimmed = await outline(params, deps, laid({ shadow }));
+    const path = refit(r0.parts[0]!.traced, 0.3);
+    const r = await outline(params, deps, laid({ shadow, path }));
+    expect(r.parts[0]!.edited).toBe(true);
+    expect(hausdorff(r.parts[0]!.tool, toRing(path))).toBeLessThan(0.05);
+    expect(r.parts[0]!.traced).toEqual(trimmed.parts[0]!.traced);
+    expect(r.parts[0]!.traced).not.toEqual(r0.parts[0]!.traced);
+  });
+
+  it('leaves the trace as it was when the trim would leave nothing, and says so', async () => {
+    const strip = { ...params, tool: 'strip' };
+    const sd = { ...deps, presets: stripPresets };
+    const some = await outline(strip, sd, laid({ shadow: { mm: 4, deg: 0 } }));
+    expect(some.parts[0]!.trimmed).toBe(true);
+    expect(bounds(some.parts[0]!.traced)).toMatchObject({ xmin: -5, xmax: 1, ymin: -40, ymax: 40 });
+    const none = await outline(strip, sd, laid({ shadow: { mm: 12, deg: 0 } }));
+    expect(none.parts[0]!.trimmed).toBe(false);
+    expect(none.parts[0]!.traced).toEqual(STRIP);
+    expect(none.parts[0]!.pocket).toEqual((await outline(strip, sd, laid())).parts[0]!.pocket);
+  });
+
+  it('makes a trimmed part once for the same outline and shadow', async () => {
+    const stripper = await diskPresets.get('stripper');
+    const d = { ...deps, presets: { ...diskPresets, get: async () => stripper } };
+    const a = await outline(params, d, laid({ shadow }));
+    const b = await outline({ ...params, clearance: 1 }, d, laid({ shadow, clearance: 1 }));
+    expect(b.parts[0]!.traced).toBe(a.parts[0]!.traced);
+    const c = await outline(params, d, laid({ shadow: { mm: 2, deg: 0 } }));
+    expect(width(c.parts[0]!.traced)).toBeCloseTo(width(a.parts[0]!.traced) + 1, 1);
+  });
+
+  it('builds the bin with the trimmed pocket', async () => {
+    const r0 = await outline(params, deps, laid());
+    const r = await outline(params, deps, laid({ shadow }));
+    // the same bin for both, so only the pocket differs
+    const cells: [number, number] = [r0.nx, r0.ny];
+    const full = await build(params, deps, { ...laid(), cells });
+    const cut = await build(params, deps, { ...laid({ shadow }), cells });
+    const less = Math.abs(signedArea(r0.parts[0]!.pocket)) - Math.abs(signedArea(r.parts[0]!.pocket));
+    expect(less).toBeGreaterThan(300);
+    expect(volume(cut) - volume(full)).toBeCloseTo(less * full.effectiveDepth, -1);
+  }, 60_000);
 });

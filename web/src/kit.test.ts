@@ -130,3 +130,18 @@ describe('clampPlacement wells', () => {
     expect(clampPlacement({ ...placed, wells }, DEFAULTS).wells).toHaveLength(12);
   });
 });
+
+describe('clampPlacement shadow', () => {
+  const placed = initialLayout([part('p1', 0, 0, 0)], DEFAULTS).placements[0]!;
+
+  it('keeps a part\'s shadow, within its limits', () => {
+    expect(clampPlacement({ ...placed, shadow: { mm: 2.9, deg: 60 } }, DEFAULTS).shadow).toEqual({ mm: 2.9, deg: 60 });
+    expect(clampPlacement({ ...placed, shadow: { mm: 99, deg: -90 } }, DEFAULTS).shadow).toEqual({ mm: 20, deg: 270 });
+  });
+
+  it('leaves the shadow out of a placement that has none, or none that is sound', () => {
+    expect('shadow' in clampPlacement(placed, DEFAULTS)).toBe(false);
+    expect('shadow' in clampPlacement({ ...placed, shadow: { mm: 0, deg: 60 } }, DEFAULTS)).toBe(false);
+    expect('shadow' in clampPlacement({ ...placed, shadow: 'long' } as unknown as typeof placed, DEFAULTS)).toBe(false);
+  });
+});

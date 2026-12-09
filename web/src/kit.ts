@@ -4,6 +4,7 @@
 // a single tool always did.
 import { clamp, clampParams, type Params } from './params';
 import { rotate, type Ring, type Vec2 } from './geometry/pocket';
+import { cleanShadow, type Shadow } from './geometry/shadow';
 import { cleanWells, type Well } from './geometry/well';
 import type { BezierPath } from './path/bezier';
 import type { Affine } from './vision/outline';
@@ -59,6 +60,8 @@ export interface Placement extends PartSettings {
   pathSym?: boolean;
   /** Deeper spots in the part's pocket floor (part frame, mm); they turn and move with the part. */
   wells?: Well[];
+  /** The shadow the part cast in its photo (part frame); it is trimmed off the traced outline. */
+  shadow?: Shadow;
 }
 
 export interface Layout {
@@ -120,10 +123,11 @@ export function axisAngle(part: Pick<Part, 'symmetry'>): number {
 const finite = (v: unknown, fallback: number) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
 
 /** A placement with its settings clamped like the inspector's (see clampParams), a finite position, its
- * angle folded into (-180, 180] and only its sound wells. */
+ * angle folded into (-180, 180], only its sound wells and its shadow within its limits. */
 export function clampPlacement(pl: Placement, params: Params): Placement {
   const c = clampParams({ ...params, ...pl, rot: 0, slotSpan: pl.slotSpan ?? 1 });
   const wells = cleanWells(pl.wells);
+  const shadow = cleanShadow(pl.shadow);
   return {
     part: String(pl.part),
     x: clamp(finite(pl.x, 0), -1000, 1000),
@@ -134,6 +138,7 @@ export function clampPlacement(pl: Placement, params: Params): Placement {
     ...(pl.hidden ? { hidden: true } : {}),
     ...(cleanPath(pl.path) ? { path: cleanPath(pl.path)!, ...(pl.pathSym ? { pathSym: true } : {}) } : {}),
     ...(wells.length ? { wells } : {}),
+    ...(shadow ? { shadow } : {}),
   };
 }
 

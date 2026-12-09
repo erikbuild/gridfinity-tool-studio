@@ -4,16 +4,21 @@ import type { ManifoldToplevel } from 'manifold-3d';
 import type { PocketCut } from '../../geometry/bin';
 import { LIP_INSET, MIN_WALL } from '../../geometry/constants';
 import { binSize, bounds, footprint, makePocket, ringsInside, type Ring, type Vec2 } from '../../geometry/pocket';
+import { withoutShadow, type Shadow } from '../../geometry/shadow';
 import { wellInPocket } from '../../geometry/well';
 import { placeRing, resolveLayout, type Layout, type Part, type Placement } from '../../kit';
 import { clamp, MAX_CELLS, type Params } from '../../params';
 import { checkRing, toRing } from '../../path/ring';
+import { symmetrize } from '../../vision/symmetry';
 import { partsOf, type PresetData } from '../presets';
 import { PipelineError } from '../protocol';
 
 export interface PlacedPart {
+  /** The part, as traced without its placement's shadow. */
   part: Part;
   placement: Placement;
+  /** With a shadow on the placement: whether it was trimmed off the part (not when that would leave nothing). */
+  trimmed?: boolean;
   /** The outline as traced (or its symmetric version), part frame. */
   traced: Ring;
   /** Whether the outline used is the user's edited one. */
@@ -34,20 +39,42 @@ export interface PlacedKit {
   visible: PlacedPart[];
 }
 
+/** What trimming a shadow off an outline left, by that outline: for each, the shadow last asked of it, with the
+ * trimmed outline and its symmetry (null when nothing was left). So only a change of shadow trims again, and
+ * searches for the symmetry again. */
+const trims = new WeakMap<Ring, { shadow: Shadow; left: Pick<Part, 'outline' | 'symmetry'> | null }>();
+
+/** `part` as it would have been traced without `shadow`: its outline with the shadow trimmed off, and the
+ * symmetry of what is left. Null when nothing would be left. */
+function unshadowed(m: ManifoldToplevel, part: Part, shadow: Shadow): Part | null {
+  let trim = trims.get(part.outline);
+  if (!trim || trim.shadow.mm !== shadow.mm || trim.shadow.deg !== shadow.deg) {
+    const outline = withoutShadow(m, part.outline, shadow);
+    trim = { shadow, left: outline ? { outline, symmetry: symmetrize(m, outline) } : null };
+    trims.set(part.outline, trim);
+  }
+  return trim.left && { ...part, ...trim.left };
+}
+
 /** Make and place the pockets of `preset`'s parts for `layout` (or its initial layout). */
 export function placeKit(m: ManifoldToplevel, preset: PresetData, p: Params, requested?: Layout): PlacedKit {
   const parts = partsOf(preset);
   const byId = new Map(parts.map((q) => [q.id, q]));
   const layout = resolveLayout(parts, p, requested);
   const all = layout.placements.map((pl): PlacedPart => {
-    const part = byId.get(pl.part)!;
+    const whole = byId.get(pl.part)!;
+    const cut = pl.shadow ? unshadowed(m, whole, pl.shadow) : null;
+    const part = cut ?? whole;
     const traced = pl.sym ? part.symmetry.outline : part.outline;
     // an edited outline that wouldn't make a sound pocket (the editor doesn't let one through) is ignored, and so
     // is one edited as a mirrored pair while Symmetric is off (it comes back when Symmetric is turned on again)
     const ring = pl.path && !(pl.pathSym && !pl.sym) ? toRing(pl.path) : null;
     const edited = !!ring && checkRing(ring).ok;
     const { tool, pocket } = makePocket(m, edited ? ring! : traced, pl);
-    return { part, placement: pl, traced, edited, tool, pocket, placedTool: placeRing(tool, pl), placedPocket: placeRing(pocket, pl) };
+    return {
+      part, placement: pl, ...(pl.shadow ? { trimmed: !!cut } : {}), traced, edited, tool, pocket,
+      placedTool: placeRing(tool, pl), placedPocket: placeRing(pocket, pl),
+    };
   });
   const visible = all.filter((q) => !q.placement.hidden);
   if (!visible.length) throw new PipelineError('invalid', 'Every part is hidden; show at least one to make a bin.');
