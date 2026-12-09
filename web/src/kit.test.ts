@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { rotate, type Ring } from './geometry/pocket';
 import {
-  affineAngle, axisAngle, clampPlacement, initialLayout, normalizeDeg, placeRing, resolveLayout, type Part,
+  affineAngle, axisAngle, clampPlacement, initialLayout, normalizeDeg, placeRing, resolveLayout, uploadId, type Part,
 } from './kit';
 import { DEFAULTS } from './params';
 import type { Affine } from './vision/outline';
 
 const square = (s: number): Ring => [[-s, -s], [s, -s], [s, s], [-s, s]];
+
+describe('uploadId', () => {
+  it('is "up-" and eight hex digits, and not the same twice', () => {
+    const ids = Array.from({ length: 50 }, uploadId);
+    for (const id of ids) expect(id).toMatch(/^up-[0-9a-f]{8}$/);
+    expect(new Set(ids).size).toBe(50);
+  });
+});
 
 /** A part whose outline lies on the sheet turned by `deg` with its centre at (cx, cy). */
 function part(id: string, deg: number, cx: number, cy: number, score = 1, axisDeg = 0): Part {

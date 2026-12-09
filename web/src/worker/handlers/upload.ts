@@ -3,7 +3,7 @@
 // one tight crop around all of them for precise edges, then each part's upright outline and symmetric
 // version, and the sheet view.
 import type { Vec2 } from '../../geometry/pocket';
-import type { Part } from '../../kit';
+import { uploadId, type Part } from '../../kit';
 import { MAX_SIDE } from '../../vision/decode';
 import { getSession, type Progress } from '../../vision/model';
 import { getCv, type CV } from '../../vision/opencv';
@@ -328,7 +328,7 @@ export async function upload(image: RGBAImage, name: string, { manifold }: Deps,
 
   const view = await renderSheetView(image, H, onSheet, SHEET_PX);
   return {
-    id: `up-${crypto.randomUUID().slice(0, 8)}`,
+    id: uploadId(),
     label: label(name),
     sym: false,
     parts,

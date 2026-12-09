@@ -71,6 +71,11 @@ export interface Layout {
   cells?: [number, number];
 }
 
+/** An id for a kit added in this browser: one uploaded as a photo, or opened from a file. */
+export function uploadId(): string {
+  return `up-${crypto.randomUUID().slice(0, 8)}`;
+}
+
 /** Below this mirror IoU a part's axis is too unreliable to snap to; its upright (long) axis is used instead. */
 export const AXIS_SCORE = 0.8;
 
