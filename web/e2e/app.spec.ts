@@ -2432,3 +2432,93 @@ test('a kit part keeps its shadow trim through a reload, and is told when a trim
   expect((await sentShadow(page, 1)) ?? null).toBeNull();
   expect(errors).toEqual([]);
 });
+
+// ---- tool files: an uploaded tool with its layout and the bin's settings, saved to a file and opened again
+test('a tool is saved to a file and opened again as it was, without tracing it again', async ({ page, context }) => {
+  test.skip(!existsSync(MODEL), 'Model not cached: run the unit tests once (npm test) to download web/.cache/model_fp16.onnx');
+  const seen = await offline(context);
+  const errors = pageErrors(page);
+  await recordOutlines(page);
+  await open(page);
+  const save = page.locator('#toolSave');
+  const msg = page.locator('#upMsg');
+  const uploaded = page.locator('#tool optgroup[label="Your uploads"] option');
+  const built = () => expect(page.locator('#exp')).toHaveText(/Export STL/, { timeout: 60_000 });
+  const volume = async () => {
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), page.locator('#exp').click()]);
+    const stl = readFileSync((await download.path())!);
+    checkStl(stl);
+    return stlSolid(stl).volume;
+  };
+  const openFile = (name: string, buffer: Buffer) => page.locator('#toolFile').setInputFiles({ name, mimeType: 'application/json', buffer });
+
+  // a built-in tool is always there, so there is nothing to save
+  await expect(save).toBeDisabled();
+  await expect(page.locator('#toolOpen')).toBeEnabled();
+
+  // an upload, in a 5U bin without a lip, with a well
+  await page.locator('#upFile').setInputFiles(STRIPPER);
+  await page.locator('#consentYes').click();
+  await expect(msg).toHaveText(/Added “stripper”/, { timeout: 200_000 });
+  await built();
+  await expect(save).toBeEnabled();
+  await setSlider(page, 'u', 5);
+  await page.locator('#lip').uncheck();
+  await page.locator('#tabOutline').click();
+  await expect(page.locator('#outlineCount')).toHaveText(/^\d+ points$/);
+  await page.locator('#outlineAddCircle').click();
+  await expect.poll(async () => (await sentWells(page))?.length).toBe(1);
+  const well = (await sentWells(page))![0]!;
+  await built();
+  const before = await volume();
+
+  // saved: a file named after the tool, holding the bin's settings and the layout with its well
+  const [file] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  expect(file.suggestedFilename()).toBe('stripper.gridfinity-tool.json');
+  const saved = readFileSync((await file.path())!);
+  const held = JSON.parse(saved.toString('utf-8')) as { tool: { layout: { placements: { wells?: SentWell[] }[] } } };
+  expect(held).toMatchObject({ format: 'gridfinity-tool-studio/tool', version: 1, bin: { u: 5, lip: false }, tool: { label: 'stripper' } });
+  expect(held.tool.layout.placements[0]!.wells).toEqual([well]);
+  await expect(msg).toHaveText('Saved “stripper” to a file.');
+
+  // the tool removed, and the bin back at 3U with its lip
+  await page.locator('#rmBtn').click();
+  await expect(uploaded).toHaveCount(0);
+  await expect(save).toBeDisabled();
+  await setSlider(page, 'u', 3);
+  await page.locator('#lip').check();
+
+  // opened: the tool is back and selected, as it was saved, and the model was not asked for again
+  await openFile('stripper.gridfinity-tool.json', saved);
+  await expect(msg).toHaveText('Opened “stripper” from its file.');
+  await expect(msg).toHaveClass(/ok/);
+  await expect(uploaded).toHaveText(['stripper']);
+  expect(await page.locator('#tool').inputValue()).toMatch(/^up-[0-9a-f]{8}$/);
+  expect(seen.model).toBe(1);
+  await expect(page.locator('#u')).toHaveValue('5');
+  await expect(page.locator('#uV')).toHaveText('5U');
+  await expect(page.locator('#lip')).not.toBeChecked();
+  await expect.poll(() => sentWells(page)).toEqual([well]);
+  await expect(save).toBeEnabled();
+  await built();
+  const after = await volume();
+  expect(Math.abs(after - before)).toBeLessThan(1e-6 * before);
+
+  // opened again while it is in the list: a second tool, told apart by its name
+  await openFile('stripper.gridfinity-tool.json', saved);
+  await expect(msg).toHaveText('Opened “stripper (2)” from its file.');
+  await expect(uploaded).toHaveText(['stripper', 'stripper (2)']);
+
+  // a file that is not a tool file is refused and adds nothing
+  await openFile('layout.json', Buffer.from('{"placements": []}'));
+  await expect(msg).toHaveText('That file is not a tool saved by Gridfinity Tool Studio.');
+  await expect(msg).toHaveClass(/error/);
+  await expect(uploaded).toHaveCount(2);
+
+  // both are kept in this browser
+  await page.reload();
+  await open(page);
+  await expect(uploaded).toHaveText(['stripper', 'stripper (2)']);
+  expect(seen.model).toBe(1);
+  expect(errors).toEqual([]);
+});

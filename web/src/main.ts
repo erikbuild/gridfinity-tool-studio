@@ -6,10 +6,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { DimensionOverlay } from './dimension-overlay';
 import { dimensionLines } from './dimensions';
 import { binSize, bounds, maxDepth, type Vec2 } from './geometry/pocket';
-import { normalizeDeg, placeRing, type Layout, type Placement } from './kit';
+import { normalizeDeg, placeRing, uploadId, type Layout, type Placement } from './kit';
 import { hitTest, LayoutView, lockedCells, turnAbout } from './layout-view';
 import { clampParams, DEFAULTS, MAX_CELLS, type Params } from './params';
 import { loadUploads, removeUpload, saveLayout, saveUpload, touchUpload, type StoredUpload } from './storage';
+import { binSettings, freeLabel, packTool, toolFileName, ToolFileError, unpackTool, type BinSettings } from './tool-file';
 import { count, uploadErrorEvent } from './count';
 import { writeStl } from './stl';
 import { traceDxf, traceSvg, type TraceLayers } from './trace-export';
@@ -71,10 +72,13 @@ function addToolOption(t: ToolInfo, parent: HTMLElement = toolMenu): void {
   o.textContent = t.label;
   parent.appendChild(o);
 }
+/** The uploads as they were added, by tool id: what Save writes to a file. */
+const uploads = new Map<string, UploadResult>();
 const isUpload = (id: string) => sheetUrls.has(id);
 /** Make an upload selectable: register it with the worker and add it to the menu. */
 function addUploadTool(u: UploadResult & Pick<StoredUpload, 'layout'>): void {
   if (u.layout) layouts.set(u.id, u.layout);
+  uploads.set(u.id, u);
   const sheetImage = URL.createObjectURL(u.sheetViewJpeg);
   sheetUrls.set(u.id, sheetImage);
   const { id, label, sym, parts, sheetBox } = u;
@@ -86,6 +90,7 @@ function addUploadTool(u: UploadResult & Pick<StoredUpload, 'layout'>): void {
 function dropUploadTool(id: string): void {
   void client.request('removeTool', { id });
   layouts.delete(id);
+  uploads.delete(id);
   URL.revokeObjectURL(sheetUrls.get(id) ?? '');
   sheetUrls.delete(id);
   tools = tools.filter((t) => t.id !== id);
@@ -732,6 +737,7 @@ async function refreshOutline(): Promise<void> {
   if (!r) return; // superseded by a newer change
   lastOutline = r;
   lastOutlineTool = p.tool;
+  syncToolSave();
   $('cells').textContent = `${r.nx}×${r.ny}`; // half cells show as 1.5, 2.5…
   $('pdim').textContent = `${r.w}×${r.h} mm`;
   $('bdim').textContent = `${binSize(r.nx).toFixed(0)}×${binSize(r.ny).toFixed(0)}×${(p.u * 7).toFixed(0)} mm`;
@@ -1158,6 +1164,7 @@ function applyToolDefaults(): void {
   gestureStart = null;
   syncInspector();
   $('rmRow').hidden = !isUpload(id);
+  syncToolSave();
   if (isUpload(id)) void touchUpload(id).catch(() => {});
 }
 function selectTool(id: string): void {
@@ -1202,6 +1209,22 @@ function showProgress(p: Progress): void {
   else if (p.loaded < p.total) say(`Downloading the AI model… ${Math.floor((p.loaded / p.total) * 100)}%`);
   else say('Tracing…');
 }
+/** Keep a tool just traced or opened: stored in this browser (the least recently used uploads beyond the cap
+ * are dropped), added to the menu and selected. False when this browser couldn't store it; it is usable until a
+ * reload all the same (e.g. storage full or private browsing). */
+async function keepUpload(t: UploadResult & Pick<StoredUpload, 'layout'>): Promise<boolean> {
+  let dropped: string[] = [];
+  let saved = true;
+  try {
+    dropped = await saveUpload(t);
+  } catch {
+    saved = false;
+  }
+  dropped.forEach(dropUploadTool);
+  addUploadTool(t);
+  selectTool(t.id);
+  return saved;
+}
 /** Where an upload is: set while the photo is decoded, so a failure there is counted as a decode error. */
 const uploadStage = { decoding: false };
 async function uploadPhoto(file: File): Promise<void> {
@@ -1222,17 +1245,8 @@ async function uploadPhoto(file: File): Promise<void> {
   const name = file.name.replace(/\.[^.]+$/, '').slice(0, 40);
   const t = await client.request('upload', { image, name }, [image.data.buffer], showProgress);
   if (!t) return;
-  let dropped: string[] = [];
-  let saved = true;
-  try {
-    dropped = await saveUpload(t);
-  } catch {
-    saved = false; // e.g. storage full or private browsing: still usable until reload
-  }
+  const saved = await keepUpload(t);
   count('upload-ok');
-  dropped.forEach(dropUploadTool);
-  addUploadTool(t);
-  selectTool(t.id);
   const added = t.parts.length > 1 ? `Added “${t.label}” with ${t.parts.length} parts` : `Added “${t.label}”`;
   say(saved ? `${added}. Turn on “Symmetric tool” if it is.`
     : `${added} for this visit; this browser couldn't save it.`, 'ok');
@@ -1267,6 +1281,53 @@ $('rmBtn').addEventListener('click', async () => {
   dropUploadTool(id);
   selectTool(tools[0]?.id ?? '');
   say(`Removed “${label}”.`);
+});
+
+// ---- tool files: an uploaded tool, its layout and the bin's settings saved to a file and opened again (tool-file.ts)
+const toolSave = $<HTMLButtonElement>('toolSave');
+/** Save is for an uploaded tool whose layout is known: its own, or the one its latest outline was made for. */
+function syncToolSave(): void {
+  toolSave.disabled = !uploads.has(toolMenu.value) || !currentLayout();
+}
+toolSave.addEventListener('click', async () => {
+  const t = uploads.get(toolMenu.value);
+  const l = currentLayout();
+  if (!t || !l) return;
+  try {
+    download(await packTool(t, l, binSettings(state())), toolFileName(t.label));
+    say(`Saved “${t.label}” to a file.`, 'ok');
+  } catch (e) {
+    say(errorText(e), 'error');
+  }
+});
+/** Put the bin's own settings into the inspector, each control as if it had been set by hand, so its label, the
+ * limits that hang on it and the bin follow. */
+function showBin(b: BinSettings): void {
+  const set = (id: string, write: (el: HTMLInputElement) => void, event: 'input' | 'change') => {
+    write(input(id));
+    input(id).dispatchEvent(new Event(event, { bubbles: true }));
+  };
+  set('halfGrid', (el) => (el.checked = b.halfGrid), 'change');
+  set('holes', (el) => (el.value = b.holes), 'change');
+  set('holesCorners', (el) => (el.checked = b.holesCorners), 'change');
+  set('lip', (el) => (el.checked = b.lip), 'change');
+  for (const id of ['u', 'fillet', 'bfillet'] as const) set(id, (el) => (el.value = String(b[id])), 'input');
+}
+$('toolOpen').addEventListener('click', () => input('toolFile').click());
+input('toolFile').addEventListener('change', async () => {
+  const file = input('toolFile').files?.[0];
+  if (!file) return;
+  try {
+    const { tool, bin } = await unpackTool(file, uploadId());
+    const t = { ...tool, label: freeLabel(tool.label, tools.map((x) => x.label)) };
+    showBin(bin);
+    const saved = await keepUpload(t);
+    say(saved ? `Opened “${t.label}” from its file.` : `Opened “${t.label}” for this visit; this browser couldn't save it.`, 'ok');
+  } catch (e) {
+    say(e instanceof ToolFileError ? e.message : errorText(e), 'error');
+  } finally {
+    input('toolFile').value = '';
+  }
 });
 window.addEventListener('resize', () => {
   trace.draw();

@@ -145,8 +145,10 @@
       <div class="row"><label for="tool">Saved tool</label><select id="tool"></select></div>
       <div class="row"><label for="upBtn">Photo</label><button class="btn" id="upBtn">Upload Photo…</button></div>
       <div class="row" id="rmRow" hidden><span class="row-note">Saved in this browser</span><button class="btn" id="rmBtn">Remove</button></div>
+      <div class="row" title="Keep an uploaded tool, its layout and the bin's settings in a file, and open it again later"><label for="toolOpen">Tool file</label><span class="btn-pair"><button class="btn" id="toolOpen">Open…</button><button class="btn" id="toolSave" disabled>Save…</button></span></div>
     </div>
     <input type="file" id="upFile" accept="image/*,.heic,.heif" hidden>
+    <input type="file" id="toolFile" accept=".json,application/json" hidden>
     <div class="notice" id="consent" role="alertdialog" aria-labelledby="consentText" hidden>
       <p id="consentText">This downloads an 88 MB AI model once (about 1–2 minutes on mobile data). Continue?</p>
       <div class="btn-pair"><button class="btn" id="consentNo">Cancel</button><button class="btn primary" id="consentYes">Continue</button></div>

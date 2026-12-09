@@ -20,7 +20,7 @@ pliers and a stud finder) let you try it without a photo.
 
 Your photos never leave your device: sheet detection, background removal, tracing and the 3D bin all run in
 the browser. Uploaded tools are kept only in this browser's storage (the newest 20), and you can remove them
-in the app. The first upload asks before downloading the background‑removal model (about 88 MB) from Hugging
+in the app. A tool you save to a file is a download to your own device. The first upload asks before downloading the background‑removal model (about 88 MB) from Hugging
 Face; the engine that runs it (onnxruntime) comes from jsDelivr. Both are cached by the browser. There are no
 analytics scripts, accounts or cookies; the app only counts a few steps anonymously (upload, export) by
 requesting an empty file from the site. Details: [web/privacy.html](web/privacy.html).
@@ -119,6 +119,20 @@ swallows it, and a closed ring of through wells cuts loose whatever it encloses.
 Keys, with the outline focused: Tab goes on from the last point through the wells, arrows nudge the picked well
 (Shift for 1 mm), **D** or Delete removes it. A part can have up to 12 wells. They show in
 the 3D preview and the STL, not in the Layout or Trace panes or the SVG and DXF exports.
+
+## Saving a tool to a file
+
+An uploaded tool lives in this browser's storage, which keeps the newest 20 and is emptied when the site's data
+is cleared. To keep one for good, or to come back to it later, select it and choose **Save…** in the Tool card.
+That downloads one file, `<tool name>.gridfinity-tool.json`, holding the straightened sheet image, each part's
+trace, the layout (positions, pocket settings, edited outlines, wells and shadow trims) and the bin's own settings
+(height, round-overs, base holes, lip and half grid).
+
+**Open…** reads such a file and adds its tool to the list as it was saved, without tracing it again and without
+the AI model, and puts the bin's settings back. Opening never replaces a tool already in the list: the opened one
+is a tool of its own, and if its name is taken it gets a number, as in "crimper (2)". It is kept in the browser
+like any upload. The two built-in tools are always there and cannot be saved. The file holds the sheet image the
+app keeps, not your original photo.
 
 ## What you can tune
 
