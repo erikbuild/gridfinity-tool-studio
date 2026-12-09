@@ -3,6 +3,7 @@
 import type { Layout } from './kit';
 import { clampParams, DEFAULTS, type Params } from './params';
 import { migrate, SCHEMA } from './storage';
+import { fileSafe } from './tool-name';
 import type { UploadResult } from './worker/protocol';
 
 /** What marks a file as one of these, and the version of its shape. */
@@ -127,6 +128,5 @@ export function freeLabel(label: string, taken: readonly string[]): string {
 
 /** The name a tool's file is saved under. */
 export function toolFileName(label: string): string {
-  const safe = label.replace(/[/\\:*?"<>|\x00-\x1f]/g, '-').trim();
-  return `${safe || 'tool'}.gridfinity-tool.json`;
+  return `${fileSafe(label) || 'tool'}.gridfinity-tool.json`;
 }

@@ -4,6 +4,7 @@
 // version, and the sheet view.
 import type { Vec2 } from '../../geometry/pocket';
 import { uploadId, type Part } from '../../kit';
+import { toolName } from '../../tool-name';
 import { MAX_SIDE } from '../../vision/decode';
 import { getSession, type Progress } from '../../vision/model';
 import { getCv, type CV } from '../../vision/opencv';
@@ -210,7 +211,7 @@ const overlapArea = (a: Box, b: Box) => boxArea([Math.max(a[0], b[0]), Math.max(
 /** Whether `p` lies in `box` grown by `pad` mm. */
 const inBox = ([x, y]: Vec2, [x0, y0, x1, y1]: Box, pad: number) => x >= x0 - pad && x <= x1 + pad && y >= y0 - pad && y <= y1 + pad;
 
-const label = (name: string) => name.trim().slice(0, 40) || 'Upload';
+const label = (name: string) => toolName(name) || 'Upload';
 
 /** Trace a calibration-sheet photo (RGBA, long side at most MAX_SIDE) into a new kit with one part per object
  * on the sheet. */
