@@ -141,9 +141,12 @@
       <span class="sheet-seg"><a href="sheet/letter.pdf" download="tool-tracing-sheet-letter.pdf" title="US Letter — print at 100%">Letter</a><a href="sheet/a4.pdf" download="tool-tracing-sheet-a4.pdf" title="A4 — print at 100%">A4</a></span>
     </div>
     <h2 class="section">Tool</h2>
+    <button class="btn primary" id="upBtn" title="Trace a new tool from a photo of it on the calibration sheet">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10"/><path d="M3 8h10"/></svg>
+      New Tool…
+    </button>
     <div class="card">
       <div class="row"><label for="tool">Saved tool</label><select id="tool"></select></div>
-      <div class="row"><label for="upBtn">Photo</label><button class="btn" id="upBtn">Upload Photo…</button></div>
       <div class="row" id="rmRow" hidden><span class="row-note">Saved in this browser</span><button class="btn" id="rmBtn">Remove</button></div>
       <div class="row" title="Keep an uploaded tool, its layout and the bin's settings in a file, and open it again later"><label for="toolOpen">Tool file</label><span class="btn-pair"><button class="btn" id="toolOpen">Open…</button><button class="btn" id="toolSave" disabled>Save…</button></span></div>
     </div>

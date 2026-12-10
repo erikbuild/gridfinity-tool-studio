@@ -7,8 +7,8 @@ It runs entirely in your browser: **https://gridfinitytools.com** (also at https
 
 1. **Print** the calibration sheet (Letter or A4, linked in the app) at 100 % / Actual Size.
 2. **Photograph** the tool lying flat on it, from straight above, flash on.
-3. **Upload** the photo and give the tool a name, then tune the pocket, finger slot, bin height, depth and edge
-   rounding, and watch the bin update in 3D.
+3. Choose **New Tool…**, pick the photo and give the tool a name, then tune the pocket, finger slot, bin height,
+   depth and edge rounding, and watch the bin update in 3D.
 4. **Export STL** and print.
 
 The four corner markers on the sheet give exact real‑world scale and remove perspective, so the pocket is

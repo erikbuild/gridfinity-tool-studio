@@ -265,6 +265,37 @@ test('a photo without the calibration sheet shows the no-sheet error', async ({ 
   await expect(page.locator('#tool > option')).toHaveCount(2);
 });
 
+test('New Tool… heads the Tool section and opens the photo picker', async ({ page }) => {
+  await open(page);
+  const button = page.locator('#upBtn');
+  await expect(button).toHaveText('New Tool…');
+  await expect(page.getByText('Upload Photo')).toHaveCount(0);
+  // under the Tool heading and above the Saved tool menu, as wide as the card
+  const heading = (await page.locator('h2.section', { hasText: /^Tool$/ }).boundingBox())!;
+  const menu = (await page.locator('#tool').boundingBox())!;
+  const card = (await page.locator('.card:has(#tool)').boundingBox())!;
+  const box = (await button.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(heading.y + heading.height);
+  expect(box.y + box.height).toBeLessThanOrEqual(menu.y);
+  expect(box.x).toBeCloseTo(card.x, 0);
+  expect(box.width).toBeCloseTo(card.width, 0);
+  expect(box.height).toBeGreaterThanOrEqual(36);
+  // it opens the picker for one photo
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+  expect(await chooser.element().getAttribute('id')).toBe('upFile');
+  expect(await chooser.element().getAttribute('accept')).toContain('image/*');
+  expect(chooser.isMultiple()).toBe(false);
+  // whole and in reach on a phone
+  await page.setViewportSize({ width: 390, height: 844 });
+  const small = (await button.boundingBox())!;
+  expect(small.x).toBeGreaterThanOrEqual(0);
+  expect(small.x + small.width).toBeLessThanOrEqual(390);
+  expect(await button.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  })).toBe(true);
+});
+
 test('the privacy page renders and is linked from the inspector', async ({ page }) => {
   await open(page);
   await page.locator('.footer.legal a[href="privacy.html"]').click();
