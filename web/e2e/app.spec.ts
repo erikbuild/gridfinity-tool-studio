@@ -296,6 +296,23 @@ test('New Tool… heads the Tool section and opens the photo picker', async ({ p
   })).toBe(true);
 });
 
+test('the credit names who made the app and who extended it, each with a link', async ({ page }) => {
+  await open(page);
+  const credit = page.locator('.footer.legal.credit');
+  await expect(credit).toHaveText('Made by Peter Sauer. Extended by Erik Reynolds');
+  const links = credit.locator('a');
+  await expect(links).toHaveText(['Peter Sauer', 'Erik Reynolds']);
+  // each on a line of its own
+  const [made, extended] = [(await links.nth(0).boundingBox())!, (await links.nth(1).boundingBox())!];
+  expect(extended.y).toBeGreaterThanOrEqual(made.y + made.height - 1);
+  await expect(links.nth(0)).toHaveAttribute('href', 'https://petercsauer.github.io/');
+  await expect(links.nth(1)).toHaveAttribute('href', 'https://github.com/erikbuild/gridfinity-tool-studio');
+  for (const link of await links.all()) {
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener');
+  }
+});
+
 test('the privacy page renders and is linked from the inspector', async ({ page }) => {
   await open(page);
   await page.locator('.footer.legal a[href="privacy.html"]').click();
